@@ -565,3 +565,7 @@ web/static/            the UI: tank.js (scene), creatures.js (procedural drawing
 
 Built with care (and many fish puns) as a Christmas-eve project. See
 [docs/IDEA.md](docs/IDEA.md) for why Tidepool beat the other ideas.
+
+## License
+
+[MIT](LICENSE) © 2026 MattHbrook. Use it, change it, share it; keep the notice.
