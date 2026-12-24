@@ -638,6 +638,7 @@ func (e *Engine) rebuildLocked(now time.Time) {
 		}
 	}
 	sort.Slice(fish, func(i, j int) bool { return fish[i].Key < fish[j].Key })
+	tank.SpreadHues(fish)
 	hourAgo := now.Add(-time.Hour)
 	bad, _ := e.st.CountSince(context.Background(), tank.SevBad, hourAgo)
 	warn, _ := e.st.CountSince(context.Background(), tank.SevWarn, hourAgo)

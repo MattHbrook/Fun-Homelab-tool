@@ -49,8 +49,13 @@ the sand). The water turned murky because the tank's mood dropped.
   jellyfish (proxies/VPN/DNS), octopuses (home automation), pufferfish (monitoring),
   seahorses (AI/ML), turtles (backup & sync). Picked from image and container name,
   overridable with a label.
+- **17 body shapes**: within a role, the shape says what kind of app it is. Media
+  players are angelfish, the *arr apps butterflyfish, downloaders barracuda,
+  requests and stats clownfish, libraries discus; caches are shrimp, device
+  bridges squid, log tools boxfish, and plain apps are fish, tangs or guppies.
 - **Schools**: every Compose project shares a colour family, so a stack reads as a
-  school (all of Immich is one colour).
+  school, and each member gets its own shade. Big stacks are kept apart on the
+  colour wheel, so two media stacks don't end up the same purple.
 - **Body language**: size = memory, speed = CPU, plus a look for each condition:
   thriving, busy (speed lines, puffed-up puffers), hatching (in an egg), sick
   (green, tilted, sinking), frantic (restart loop: spinning), frozen (paused: ice
@@ -71,7 +76,7 @@ the sand). The water turned murky because the tank's mood dropped.
   (most incidents), Fashionista (most image updates), Old-timer, Hatchling, plus a
   species census and a list of schools.
 - **Find**: search filters the list and dims every other creature in the tank.
-  Understands `is:sick`, `is:ghost`, `species:crab`, `project:immich`.
+  Understands `is:sick`, `is:ghost`, `species:crab` (or a shape, `species:barracuda`), `project:immich`.
 - **Feeding**: tap open water to drop food. Nearby creatures come to eat. (Purely
   for fun. Nothing happens to your containers.)
 - **Kiosk mode** for a wall tablet: `http://nas:8765/?kiosk` hides the buttons,
@@ -248,6 +253,21 @@ read-only and on a private network.
 | Seahorse | AI / ML | machine-learning, ollama, whisper, frigate, open-webui... |
 | Turtle | Backup & sync | restic, borg, kopia, duplicati, syncthing, rclone... |
 
+Within a role, the body shape tells you more. The role (and the census, the
+search `species:` and the colour of the role badge) never changes:
+
+| Role | Shape | Picked when the name or image mentions... |
+|---|---|---|
+| Media | Angelfish | players: plex, jellyfin, emby, navidrome... (anything not below) |
+| Media | Butterflyfish | the *arr family, jackett, flaresolverr, maintainerr, recyclarr... |
+| Media | Barracuda | downloaders and transcoders: qbittorrent, sabnzbd, transmission, unpackerr, tdarr... |
+| Media | Clownfish | requests and stats: seerr, overseerr, ombi, tautulli, wizarr... |
+| Media | Discus | libraries: immich, photoprism, audiobookshelf, kavita, komga, calibre... |
+| Monitoring | Boxfish | logs and container managers: dozzle, loki, exporters, cadvisor, portainer, watchtower... |
+| Databases | Shrimp | caches and search: redis, valkey, memcached, meilisearch, elasticsearch... |
+| Home automation | Squid | bridges: mosquitto, mqtt, zigbee2mqtt, z-wave, govee, esphome... |
+| Apps | Fish, tang, guppy | chosen by name, so plain apps aren't all one shape |
+
 | Look | Docker state | Meaning |
 |---|---|---|
 | Swimming normally | running | Thriving |
@@ -276,6 +296,7 @@ Add these to any container (in its own compose file) to customise it:
 ```yaml
 labels:
   tidepool.species: octopus      # fish | angelfish | crab | jellyfish | octopus | puffer | seahorse | turtle
+  tidepool.variant: squid        # a body shape of that species (see the shapes table above)
   tidepool.nickname: "Sir Plexalot"
   tidepool.hue: "200"            # 0-359
   tidepool.hide: "true"          # leave it out of the tank

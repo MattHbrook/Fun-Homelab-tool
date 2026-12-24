@@ -277,6 +277,12 @@ button { font: inherit; color: inherit; }
 .legend .sp div { min-width: 0; }
 .legend .sp b { display: block; text-transform: capitalize; font-size: 13px; }
 .legend .sp span { display: block; font-size: 11.5px; color: var(--muted); }
+.variants { display: grid; gap: 8px; }
+.vrow > b { display: block; font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 2px; }
+.vlist { display: flex; flex-wrap: wrap; gap: 4px; }
+.vlist .v { display: flex; flex-direction: column; align-items: center; width: 74px; padding: 4px 2px; border-radius: 10px; background: rgba(255, 255, 255, .03); text-align: center; }
+.vlist .v span { font-size: 12px; text-transform: capitalize; }
+.vlist .v small { font-size: 10.5px; color: var(--muted); line-height: 1.2; }
 .conds { display: grid; gap: 6px; }
 .conds div { display: grid; grid-template-columns: 90px 1fr; gap: 8px; font-size: 12.5px; align-items: baseline; }
 .conds .pill { justify-self: start; }

@@ -30,6 +30,14 @@ const SPECIES_BLURB = {
   jellyfish: 'Proxies, tunnels, VPNs, DNS', octopus: 'Home automation: an arm in everything', puffer: 'Monitoring: always watching',
   seahorse: 'AI and machine learning', turtle: 'Backups and sync: slow and steady',
 };
+// Body shapes within a role, and what picks each (mirrors internal/tank/variants.go).
+const VARIANTS = {
+  angelfish: [['angelfish', 'players'], ['butterflyfish', '*arr apps'], ['barracuda', 'downloaders'], ['clownfish', 'requests & stats'], ['discus', 'libraries']],
+  puffer: [['puffer', 'dashboards & uptime'], ['boxfish', 'logs & managers']],
+  fish: [['fish', 'apps'], ['tang', 'apps'], ['guppy', 'apps']],
+  crab: [['crab', 'databases'], ['shrimp', 'caches & search']],
+  octopus: [['octopus', 'hubs'], ['squid', 'bridges']],
+};
 const COND_TEXT = {
   thriving: 'Swimming happily.',
   busy: 'Working hard: CPU is high, so it zooms around with speed lines.',
@@ -91,10 +99,10 @@ const rate = b => `${fmtBytes(b)}/s`;
 const pct = v => `${v < 10 ? v.toFixed(1) : Math.round(v)}%`;
 
 function badge(f, size) {
-  const key = `${f.species}|${f.hue}|${size || 44}`;
+  const key = `${f.variant || f.species}|${f.hue}|${f.tone || 0}|${size || 44}`;
   let c = state.badgeCache.get(key);
   if (!c) {
-    c = speciesBadge(f.species, f.hue);
+    c = speciesBadge(f.variant || f.species, f.hue, f.tone || 0);
     state.badgeCache.set(key, c);
   }
   const copy = c.cloneNode();
@@ -370,10 +378,10 @@ function matches(f, q) {
       if (c === 'running') return f.state === 'running';
       return f.condition === c;
     }
-    if (term.startsWith('species:')) return f.species === term.slice(8);
+    if (term.startsWith('species:')) return f.species === term.slice(8) || f.variant === term.slice(8);
     if (term.startsWith('project:')) return (f.project || '') === term.slice(8);
     if (term.startsWith('host:')) return (f.host || '') === term.slice(5) || (!f.host && term.slice(5) === 'main');
-    const hay = `${f.name} ${f.nickname} ${f.image} ${f.project || ''} ${f.species} ${ROLE[f.species]} ${f.condition}`.toLowerCase();
+    const hay = `${f.name} ${f.nickname} ${f.image} ${f.project || ''} ${f.species} ${f.variant || ''} ${ROLE[f.species]} ${f.condition}`.toLowerCase();
     return hay.includes(term);
   });
 }
@@ -465,8 +473,13 @@ async function renderGuide() {
     el('p', {}, s ? `${s.mood.label} (${s.mood.score}/100): ${s.mood.reasons.join(', ')}.` : '…',
       ' Sick, thrashing and crashed creatures cloud the water; so do recent bad events.'),
     el('h3', { text: 'Species' }), legend,
-    el('p', { class: 'muted' }, 'Size follows memory, swim speed follows CPU, colour follows the Compose project, so a stack swims as a school. Override with labels: ',
-      el('code', { text: 'tidepool.species' }), ', ', el('code', { text: 'tidepool.nickname' }), ', ', el('code', { text: 'tidepool.hue' }), ', ', el('code', { text: 'tidepool.hide' }), '.'),
+    el('h3', { text: 'Shapes within a role' }),
+    el('div', { class: 'variants' }, Object.entries(VARIANTS).map(([sp, vs], i) => el('div', { class: 'vrow' },
+      el('b', { text: ROLE[sp] }),
+      el('div', { class: 'vlist' }, vs.map(([v, what], j) => el('div', { class: 'v' },
+        badge({ species: sp, variant: v, hue: (i * 61 + j * 23 + 170) % 360 }), el('span', { text: v }), el('small', { text: what }))))))),
+    el('p', { class: 'muted' }, 'Size follows memory, swim speed follows CPU, colour follows the Compose project, so a stack swims as a school in its own shades. Override with labels: ',
+      el('code', { text: 'tidepool.species' }), ', ', el('code', { text: 'tidepool.variant' }), ', ', el('code', { text: 'tidepool.nickname' }), ', ', el('code', { text: 'tidepool.hue' }), ', ', el('code', { text: 'tidepool.hide' }), '.'),
     el('h3', { text: 'What the looks mean' }), conds,
     el('h3', { text: 'Tips' }),
     el('ul', { class: 'tips' },
@@ -601,7 +614,7 @@ function updateCard() {
   $('#card-name').textContent = `${f.name} · ${f.image}`;
   put($('#card-chips'), 
     el('span', { class: `pill ${f.condition}`, text: f.condition }),
-    el('span', { class: 'pill', text: `${ROLE[f.species]} · ${f.species}` }),
+    el('span', { class: 'pill', text: `${ROLE[f.species]} · ${f.variant || f.species}` }),
     f.host ? el('span', { class: 'pill', text: `host: ${f.host}` }) : null,
     f.project ? el('span', { class: 'pill', text: `school: ${f.project}` }) : null,
     f.health ? el('span', { class: 'pill', text: `health: ${f.health}` }) : null,
@@ -641,12 +654,12 @@ function startPortrait() {
     ctx.clearRect(0, 0, 96, 96);
     const t = (now - t0) / 1000;
     ctx.save();
-    const yOff = f.species === 'jellyfish' ? -12 : f.species === 'octopus' ? -8 : f.species === 'crab' ? 6 : 0;
+    const yOff = { jellyfish: -12, octopus: -8, squid: -6, crab: 6, shrimp: 6 }[f.variant || f.species] || 0;
     ctx.translate(48, 50 + yOff + Math.sin(t * 1.5) * 2);
     if (f.condition === 'ghost' && f.species !== 'jellyfish') ctx.rotate(Math.PI);
     if (f.condition === 'sick') ctx.rotate(0.25);
-    drawCreature(ctx, f.species, 26, {
-      hue: f.hue, pattern: f.pattern, cond: f.condition, t, wagSpeed: 4 + f.speed * 5, puff: f.condition === 'busy' ? 1 : 0, moving: f.speed > 0,
+    drawCreature(ctx, f.variant || f.species, (f.variant === 'barracuda' ? 21 : 26), {
+      hue: f.hue, pattern: f.pattern, tone: f.tone, cond: f.condition, t, wagSpeed: 4 + f.speed * 5, puff: f.condition === 'busy' ? 1 : 0, moving: f.speed > 0,
     });
     ctx.restore();
     portraitRAF = requestAnimationFrame(frame);

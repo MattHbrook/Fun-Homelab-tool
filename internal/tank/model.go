@@ -30,8 +30,11 @@ type Fish struct {
 	Project   string    `json:"project,omitempty"`
 	Service   string    `json:"service,omitempty"`
 	Species   string    `json:"species"`
+	Variant   string    `json:"variant"` // body shape within the species
 	Role      string    `json:"role"`
 	Hue       int       `json:"hue"`
+	HueFixed  bool      `json:"-"`    // set by a tidepool.hue label
+	Tone      int       `json:"tone"` // -1..1 lightness nudge
 	Pattern   int       `json:"pattern"`
 	Size      float64   `json:"size"`
 	Speed     float64   `json:"speed"`
@@ -161,7 +164,10 @@ func Derive(o Observation, nickname string, firstSeen time.Time, restarts, molts
 		Service:   service,
 		Species:   species,
 		Role:      Role[species],
+		Variant:   ClassifyVariant(species, bare, o.Image, o.Labels),
 		Hue:       Hue(o.Name, project, o.Labels),
+		HueFixed:  strings.TrimSpace(o.Labels["tidepool.hue"]) != "",
+		Tone:      Tone(o.Name),
 		Pattern:   Pattern(o.Name),
 		Condition: ConditionOf(o),
 		State:     o.State,

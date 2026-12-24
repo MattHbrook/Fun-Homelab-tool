@@ -13,6 +13,10 @@ const BASE_SPEED = {
   fish: 3.2, angelfish: 2.4, puffer: 2.0, crab: 1.6, jellyfish: 0.9,
   octopus: 1.8, seahorse: 0.9, turtle: 1.3,
 };
+// Body shapes within a species that swim faster or slower than it.
+const VARIANT_SPEED = { barracuda: 1.6, guppy: 1.15, discus: 0.8, boxfish: 0.75, shrimp: 1.2 };
+// The body shape to draw: a creature's variant, or its species.
+const shapeOf = f => f.variant || f.species;
 
 function hashStr(s) {
   let h = 2166136261;
@@ -242,7 +246,7 @@ export class Tank {
     let best = null, bestD = Infinity;
     for (const e of this.entities.values()) {
       if (!e.data || e.leaving) continue;
-      const r = (RADIUS[e.data.species] || 1) * e.u * 1.25 + 8;
+      const r = (RADIUS[shapeOf(e.data)] || 1) * e.u * 1.25 + 8;
       const d = Math.hypot(e.x - x, e.y - y);
       if (d < r && d < bestD) { best = e; bestD = d; }
     }
@@ -319,7 +323,7 @@ export class Tank {
       e.wiggle = Math.max(0, e.wiggle - dt * 1.5);
       e.puff = lerp(e.puff, cond === 'busy' || cond === 'frantic' ? 1 : 0, dt * 2);
       const u = e.u;
-      let speed = (BASE_SPEED[sp] || 2) * u * Math.max(f.speed || 0, 0.25);
+      let speed = (BASE_SPEED[sp] || 2) * (VARIANT_SPEED[f.variant] || 1) * u * Math.max(f.speed || 0, 0.25);
       let minY = H * 0.1, maxY = floorY - u * 1.4;
       const [zx0, zx1] = this.zoneRange(f.host);
       const zl = zx0 + u * 2, zr = Math.max(zl + 1, zx1 - u * 2);
@@ -780,7 +784,7 @@ export class Tank {
     }
     // selection ring
     if (this.selected === e.key || this.hovered === e.key) {
-      const r = (RADIUS[f.species] || 1) * u * 1.45;
+      const r = (RADIUS[shapeOf(f)] || 1) * u * 1.45;
       ctx.strokeStyle = this.selected === e.key ? 'rgba(255,255,255,.85)' : 'rgba(255,255,255,.4)';
       ctx.lineWidth = 2;
       ctx.setLineDash([6, 5]);
@@ -821,8 +825,8 @@ export class Tank {
     if (cond === 'ghost' && f.species !== 'jellyfish') ctx.scale(1, 1); // belly-up via PI rotation
 
     const moving = Math.hypot(e.vx, e.vy) > u * 0.2;
-    drawCreature(ctx, f.species, u, {
-      hue: f.hue, pattern: f.pattern, cond, t: this.t + e.phase,
+    drawCreature(ctx, shapeOf(f), u, {
+      hue: f.hue, pattern: f.pattern, tone: f.tone, cond, t: this.t + e.phase,
       wagSpeed: 4 + (f.speed || 0.4) * 5 + (moving ? 2 : 0),
       night: this.night, puff: f.species === 'puffer' ? e.puff : 0, moving,
     });
@@ -855,7 +859,7 @@ export class Tank {
     ctx.font = `${big ? 600 : 500} ${big ? 13 : 11}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    let y = e.y + (RADIUS[f.species] || 1) * u * (f.species === 'jellyfish' ? 1.6 : 0.95) + 4;
+    let y = e.y + (RADIUS[shapeOf(f)] || 1) * u * (f.species === 'jellyfish' ? 1.6 : f.variant === 'squid' ? 1.45 : 0.95) + 4;
     if (f.condition === 'ghost') y = e.y + u * 1.4;
     y = Math.min(y, this.H - 30);
     const w = ctx.measureText(text).width + 12;
