@@ -31,7 +31,7 @@ services:
         required: false
     environment:
       DOCKER_HOST: tcp://socket-proxy:2375
-      TZ: ${TZ:-America/Chicago}
+      TZ: ${TZ:-UTC}
     volumes:
       - tidepool-data:/data
     networks:

@@ -2,7 +2,7 @@
 
 **Your homelab, as a living aquarium.**
 
-Tidepool turns every Docker container on your NAS into a creature swimming in an
+Tidepool turns every Docker container on your server into a creature swimming in an
 animated reef. Plex is a big striped angelfish, Postgres a crab scuttling along the
 sand, cloudflared a drifting jellyfish, Home Assistant an octopus. They grow with
 memory use, swim faster when CPU is high, turn green and sink when a healthcheck
@@ -29,7 +29,7 @@ the sand). The water turned murky because the tank's mood dropped.
 ## Contents
 
 - [What you get](#what-you-get)
-- [Deploy on the UGREEN NAS](#deploy-on-the-ugreen-nas)
+- [Deploy](#deploy)
 - [Configuration](#configuration)
 - [Field guide: how to read the tank](#field-guide-how-to-read-the-tank)
 - [Container labels](#container-labels)
@@ -95,99 +95,91 @@ the sand). The water turned murky because the tank's mood dropped.
 - **Small and gentle**: an 11 MB Go binary in a ~20 MB distroless image (5 MB
   compressed), about 12 MB of RAM, SQLite in a volume, read-only access to Docker through a socket proxy.
 
-## Deploy on the UGREEN NAS
+## Deploy
 
-The NAS is `linux/amd64` (checked: x86_64, Debian 12, Docker 29.6). The image builds
-for amd64 and arm64.
+Tidepool runs anywhere Docker and Compose run: a NAS (Synology, UGREEN, QNAP,
+Unraid, TrueNAS), a mini PC, a Raspberry Pi or a Mac. The image is multi-arch
+(`linux/amd64` and `linux/arm64`). The web UI listens on port **8765**; set
+`TIDEPOOL_PORT` in `.env` if that's taken.
 
-The NAS already has ports 2375, 3001, 5055, 7171, 7878, 8000, 8001, 8080, 8181,
-8888, 8989, 9696 and 9898 in use, so Tidepool uses **8765**.
+Below, "the server" is the machine that runs Docker, and `/srv/tidepool` stands
+for wherever you keep Compose projects there (e.g. `/volume1/docker/tidepool`
+on many NAS boxes).
 
 ### Option A: pull the published image (recommended)
 
-CI publishes a multi-arch image (amd64 + arm64) to GitHub's container registry:
+CI publishes the image to GitHub's container registry:
 
 | Tag | What it is |
 |---|---|
 | `ghcr.io/matthbrook/tidepool:latest` | the newest release (`v*` tag) |
-| `ghcr.io/matthbrook/tidepool:1.0.0`, `:1.0` | a specific release |
+| `ghcr.io/matthbrook/tidepool:2.0.0`, `:2.0` | a specific release |
 | `ghcr.io/matthbrook/tidepool:edge` | whatever is on `main` |
 
-The NAS only needs `docker-compose.yml` (and optionally `.env`), not the source.
-From the Mac, in this repo:
+The server only needs `docker-compose.yml` and `.env`, not the source. Put them
+in a folder there, for example from a computer with this repo:
 
 ```bash
-ssh <you>@<nas-ip> mkdir -p /volume1/docker/fun-homelab-tool
+ssh <you>@<server> mkdir -p /srv/tidepool
 ```
 
 ```bash
-scp docker-compose.yml .env.example <you>@<nas-ip>:/volume1/docker/fun-homelab-tool/
+scp docker-compose.yml .env.example <you>@<server>:/srv/tidepool/
 ```
 
-Then on the NAS:
+Then on the server:
 
 ```bash
-cd /volume1/docker/fun-homelab-tool && cp -n .env.example .env
+cd /srv/tidepool && cp -n .env.example .env
 ```
 
 ```bash
 docker compose pull && docker compose up -d
 ```
 
-Open **http://&lt;nas-ip&gt;:8765**.
+Open **http://&lt;server&gt;:8765**. No Docker access? Set `TIDEPOOL_DEMO=true`
+in `.env` to try it with a simulated homelab first.
 
-**If the package is private** (GHCR packages from a private repo start out private),
-the NAS has to log in once before `pull` works. Create a classic personal access
-token with only the `read:packages` scope, then on the NAS:
+If you publish your own image (a fork), point `TIDEPOOL_IMAGE` at it. If `pull`
+can't reach the image, `docker compose up -d` falls back to building from source,
+which only works when the source is in the folder (option B).
 
-```bash
-docker login ghcr.io -u <github-username>
-```
-
-Paste the token as the password. Docker keeps it in `~/.docker/config.json` on the
-NAS; nothing goes in this repo. If you make the package public instead (GitHub →
-your profile → Packages → tidepool → Package settings), no login is needed.
-
-If `pull` can't reach the image, `docker compose up -d` falls back to building from
-source, which only works when the source is in the folder (option B).
-
-### Option B: build from source on the NAS
+### Option B: build from source on the server
 
 ```bash
-cd /volume1/docker   # or wherever you keep compose projects
-git clone https://github.com/MattHbrook/Fun-Homelab-tool.git fun-homelab-tool
-cd fun-homelab-tool
+cd /srv   # or wherever you keep compose projects
+git clone https://github.com/MattHbrook/Fun-Homelab-tool.git tidepool
+cd tidepool
 cp .env.example .env   # optional: set TIDEPOOL_TANK_NAME, TZ, notifications...
-docker compose up -d --build
+TIDEPOOL_TAG=local docker compose up -d --build
 ```
 
-The repo is private, so `git clone` needs your GitHub credentials (a personal access
-token as the password, or `gh auth login` if the GitHub CLI is on the NAS). Without
-git on the NAS, copy a snapshot over SSH from the Mac instead:
+Without git on the server, copy a snapshot over SSH instead:
 
 ```bash
-git archive HEAD | ssh <you>@<nas-ip> 'mkdir -p /volume1/docker/fun-homelab-tool && tar -x -C /volume1/docker/fun-homelab-tool'
+git archive HEAD | ssh <you>@<server> 'mkdir -p /srv/tidepool && tar -x -C /srv/tidepool'
 ```
 
-### Option C: UGREEN's Docker app (Projects)
+### Option C: a NAS's Docker app
 
-In the UGREEN Docker app, create a **Project**, point it at the folder from option A
-or B, and paste `docker-compose.yml`. It's a normal Compose project named
-`fun-homelab-tool`.
+Most NAS Docker apps (UGREEN Projects, Synology Container Manager, Unraid's
+Compose plugin, Portainer stacks) accept a Compose file: create a project, point
+it at the folder from option A or B, and paste `docker-compose.yml`.
 
 ### Updating
 
-With the published image (option A):
+With the published image (option A), in the Tidepool folder on the server:
 
 ```bash
-cd /volume1/docker/fun-homelab-tool && docker compose pull && docker compose up -d
+docker compose pull && docker compose up -d
 ```
 
-To stay on a version or follow `main`, set `TIDEPOOL_TAG` in `.env` (`1.0.0`,
+To stay on a version or follow `main`, set `TIDEPOOL_TAG` in `.env` (`2.0.0`,
 `edge`, ...). Built from source (option B): `git pull && docker compose up -d --build`.
 
-Your journal, nicknames and history live in the `fun-homelab-tool_tidepool-data`
-volume and survive updates. Tidepool will even journal its own molt.
+Your journal, nicknames and history live in the `tidepool-data` volume (Compose
+prefixes it with the folder's name) and survive updates. Tidepool will even
+journal its own molt.
 
 ### Removing
 
@@ -203,10 +195,10 @@ Compose passes them to the container.
 
 | Variable | Default | What it does |
 |---|---|---|
-| `TIDEPOOL_PORT` | `8765` | Port published on the NAS (Compose only). |
+| `TIDEPOOL_PORT` | `8765` | Port published on the Docker host (Compose only). |
 | `TIDEPOOL_TAG` | `latest` | Image tag to run: a release like `1.0.0`, `latest`, or `edge` (Compose only). |
 | `TIDEPOOL_IMAGE` | `ghcr.io/matthbrook/tidepool` | Image to run, if you publish your own (Compose only). |
-| `TZ` | `America/Chicago` | Time zone for logs. The UI uses your browser's clock for day/night. |
+| `TZ` | `UTC` | Time zone for logs. The UI uses your browser's clock for day/night. |
 | `TIDEPOOL_TANK_NAME` | `Tidepool` | Name in the top bar and browser tab. |
 | `TIDEPOOL_HIDE` | *(none)* | Comma-separated name globs to leave out, e.g. `buildx_*,*-tmp`. |
 | `TIDEPOOL_SHOW_STOPPED` | `true` | Show stopped containers as nappers and ghosts. |
@@ -217,7 +209,7 @@ Compose passes them to the container.
 | `TIDEPOOL_JOURNAL_RETENTION` | `90d` | Journal entries to keep. |
 | `TIDEPOOL_AUTH_USER` / `TIDEPOOL_AUTH_PASSWORD` | *(off)* | HTTP basic auth for the UI and API (not `/healthz`). Set both. |
 | `TIDEPOOL_HOSTS` | *(none)* | Extra Docker hosts, `name=tcp://ip:2375` comma separated. Each gets its own zone. See [More than one Docker host](#more-than-one-docker-host). |
-| `TIDEPOOL_HA_URL` | *(off)* | Home Assistant base URL, e.g. `http://192.168.1.120:8123`. Turns on the music-reactive tank. |
+| `TIDEPOOL_HA_URL` | *(off)* | Home Assistant base URL, e.g. `http://homeassistant.local:8123`. Turns on the music-reactive tank. |
 | `TIDEPOOL_HA_TOKEN` | *(none)* | Long-lived access token. Required with `TIDEPOOL_HA_URL`. Secret: keep it in `.env`. |
 | `TIDEPOOL_HA_PLAYERS` | *(all)* | `media_player` ids or globs to follow, comma separated. |
 | `TIDEPOOL_HA_DECOR` | *(none)* | Entity ids or globs to show as reef scenery (lights, doors, locks, people, a temperature sensor...). |
@@ -237,9 +229,9 @@ Compose passes them to the container.
 
 Invalid values stop startup with a message naming every bad setting.
 
-**Using your existing socket proxy instead.** The NAS already runs
-`tecnativa/docker-socket-proxy` on port 2375. You can delete the `socket-proxy`
-service and set `DOCKER_HOST=tcp://<nas-ip>:2375`, as long as that proxy has
+**Using a socket proxy you already run.** If the server already runs a
+`tecnativa/docker-socket-proxy` (often on port 2375), you can delete the
+`socket-proxy` service and set `DOCKER_HOST=tcp://<server>:2375`, as long as that proxy has
 `CONTAINERS=1`, `EVENTS=1` and `INFO=1`. The bundled one is recommended: it's
 read-only and on a private network.
 
@@ -302,23 +294,24 @@ small shell in the corner shows the track, artist and speaker.
 
 1. In Home Assistant: your profile → **Security** → **Long-lived access tokens** →
    *Create token*. Give it a name like `tidepool`.
-2. In `.env` on the NAS (never in git):
+2. In `.env` on the server (never in git):
 
    ```bash
-   TIDEPOOL_HA_URL=http://192.168.1.120:8123
+   TIDEPOOL_HA_URL=http://homeassistant.local:8123
    TIDEPOOL_HA_TOKEN=<the token>
    # optional: only these players (ids or globs); default is every media player
-   TIDEPOOL_HA_PLAYERS=media_player.denon_heos,media_player.*_speaker
+   TIDEPOOL_HA_PLAYERS=media_player.living_room,media_player.*_speaker
    ```
 
 3. `docker compose up -d`.
 
-Or, from a Mac with SSH access to the NAS, run `scripts/set-ha-token.sh`: it asks
-for the token with typing hidden, sends it to the NAS `.env` over SSH (never on a
-command line), turns on the music lines that are there, makes `.env` readable
-only by you and restarts Tidepool. Set `TIDEPOOL_SSH_HOST` and `TIDEPOOL_DIR` if
-yours differ from the defaults at the top of the script. Stray characters from
-the paste, such as a line break or an arrow key, are removed.
+Or, from a Mac or Linux computer with SSH access to the server, run
+`scripts/set-ha-token.sh <ssh-host> <folder>` (it asks for whatever you leave
+out). It uses the Home Assistant address already in `.env` or asks for one, asks
+for the token with typing hidden, sends it over SSH (never on a command line),
+makes `.env` readable only by you and restarts Tidepool. Stray characters from
+the paste, such as a line break or an arrow key, are removed. It needs `zsh`,
+which macOS has by default.
 
 Notes:
 
@@ -441,7 +434,7 @@ and read their logs and files. Only publish it on a trusted LAN (or bind it to
 the LAN address, e.g. `192.168.1.50:2375:2375`) and never forward it to the
 internet.
 
-**2. On the NAS**, add the hosts to `.env` and recreate Tidepool:
+**2. On the server running Tidepool**, add the hosts to `.env` and recreate it:
 
 ```bash
 TIDEPOOL_HOSTS=mac=tcp://192.168.1.50:2375,pi=tcp://192.168.1.60:2375
@@ -564,7 +557,7 @@ web/static/            the UI: tank.js (scene), creatures.js (procedural drawing
 |---|---|
 | Banner: *Can't reach Docker* | Check the `socket-proxy` container is running: `docker compose ps`, `docker compose logs socket-proxy`. |
 | `open database ... permission denied` | You used a bind mount instead of the named volume. Run `chown -R 65532:65532 <dir>` on it. |
-| Every creature "molted" after a NAS update | They really were recreated with new images, e.g. by a Watchtower run. That's the journal doing its job. |
+| Every creature "molted" after a server update | They really were recreated with new images, e.g. by a Watchtower run. That's the journal doing its job. |
 | CPU shows 0% right after start | CPU needs two samples; wait one stats interval. |
 | Too many fish | Hide noise with `TIDEPOOL_HIDE` or the `tidepool.hide` label. Creatures also shrink a little in crowded tanks. |
 
