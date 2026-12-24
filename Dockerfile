@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# Tidepool: a ~15 MB distroless image running as a non-root user.
+# Tidepool: a ~20 MB distroless image (5 MB compressed) running as a non-root user.
 # The Go build cross-compiles on the build machine's own architecture, so
 # multi-arch builds (amd64 + arm64) need no slow emulation.
 
@@ -28,8 +28,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 FROM gcr.io/distroless/static-debian12:nonroot
 LABEL org.opencontainers.image.title="Tidepool" \
       org.opencontainers.image.description="Your homelab as a living aquarium" \
-      org.opencontainers.image.source="https://github.com/MattHbrook/Fun-Homelab-tool" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.source="https://github.com/MattHbrook/Fun-Homelab-tool"
 COPY --from=build /out/tidepool /tidepool
 COPY --from=build --chown=65532:65532 /out/data /data
 USER 65532:65532

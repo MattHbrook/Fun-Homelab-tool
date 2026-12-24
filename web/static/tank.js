@@ -751,7 +751,9 @@ export class Tank {
     if (f.condition === 'ghost') y = e.y + u * 1.4;
     y = Math.min(y, this.H - 30);
     const w = ctx.measureText(text).width + 12;
-    const box = { x: e.x - w / 2, y, w, h: big ? 40 : 16 };
+    // Keep tags on screen: shift them in from the edges.
+    const cx = clamp(e.x, w / 2 + 4, this.W - w / 2 - 4);
+    const box = { x: cx - w / 2, y, w, h: big ? 40 : 16 };
     if (!big && this.labelBoxes.some(b => box.x < b.x + b.w && b.x < box.x + box.w && box.y < b.y + b.h && b.y < box.y + box.h)) {
       ctx.restore();
       return;
@@ -760,20 +762,21 @@ export class Tank {
     ctx.globalAlpha = big ? 0.95 : 0.7;
     ctx.fillStyle = 'rgba(4,16,28,.55)';
     ctx.beginPath();
-    ctx.roundRect ? ctx.roundRect(e.x - w / 2, y, w, big ? 19 : 16, 8) : ctx.rect(e.x - w / 2, y, w, 16);
+    ctx.roundRect ? ctx.roundRect(cx - w / 2, y, w, big ? 19 : 16, 8) : ctx.rect(cx - w / 2, y, w, 16);
     ctx.fill();
     ctx.fillStyle = '#e8f6ff';
-    ctx.fillText(text, e.x, y + (big ? 3 : 2));
+    ctx.fillText(text, cx, y + (big ? 3 : 2));
     if (big) {
       const sub = `${f.name} · ${f.condition}${f.state === 'running' ? ` · ${f.cpu.toFixed(1)}% · ${fmtBytes(f.memBytes)}` : ''}`;
       ctx.font = '500 10.5px ui-sans-serif, system-ui, sans-serif';
       const w2 = ctx.measureText(sub).width + 12;
+      const cx2 = clamp(e.x, w2 / 2 + 4, this.W - w2 / 2 - 4);
       ctx.fillStyle = 'rgba(4,16,28,.55)';
       ctx.beginPath();
-      ctx.roundRect ? ctx.roundRect(e.x - w2 / 2, y + 21, w2, 16, 8) : ctx.rect(e.x - w2 / 2, y + 21, w2, 16);
+      ctx.roundRect ? ctx.roundRect(cx2 - w2 / 2, y + 21, w2, 16, 8) : ctx.rect(cx2 - w2 / 2, y + 21, w2, 16);
       ctx.fill();
       ctx.fillStyle = '#b8d8ea';
-      ctx.fillText(sub, e.x, y + 23.5);
+      ctx.fillText(sub, cx2, y + 23.5);
     }
     ctx.restore();
   }

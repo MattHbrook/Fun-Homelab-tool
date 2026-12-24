@@ -48,6 +48,9 @@ html, body {
 }
 
 button { font: inherit; color: inherit; }
+.card, .drawer-body { scrollbar-width: thin; scrollbar-color: rgba(190, 230, 255, .22) transparent; }
+.card::-webkit-scrollbar, .drawer-body::-webkit-scrollbar { width: 8px; }
+.card::-webkit-scrollbar-thumb, .drawer-body::-webkit-scrollbar-thumb { background: rgba(190, 230, 255, .2); border-radius: 4px; }
 .muted { color: var(--muted); }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 [hidden] { display: none !important; }
@@ -389,7 +392,7 @@ body.idle #tank { cursor: none; }
   .mood { margin: 0; padding: 5px 10px; }
   .actions { width: 100%; justify-content: space-between; }
   .sep { display: none; }
-  .banner { top: calc(112px + var(--safe-top)); }
+  .banner { top: calc(112px + var(--safe-top)); font-size: 11.5px; padding: 5px 12px; border-radius: 12px; width: max-content; max-width: calc(100vw - 32px); }
   .drawer, .card {
     left: 0; right: 0; bottom: 0; top: auto;
     width: 100%;

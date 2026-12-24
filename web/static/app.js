@@ -149,7 +149,7 @@ function renderBanner() {
     b.textContent = `Can't reach Docker: ${s.error || 'unknown error'}. Is the socket proxy running?`;
   } else if (s && s.demo) {
     b.hidden = false; b.className = 'banner demo';
-    b.textContent = 'Demo mode: pretend creatures. Set TIDEPOOL_DEMO=false to meet your real containers.';
+    b.textContent = window.innerWidth <= 720 ? 'Demo mode: pretend creatures' : 'Demo mode: pretend creatures. Set TIDEPOOL_DEMO=false to meet your real containers.';
   } else {
     b.hidden = true;
   }

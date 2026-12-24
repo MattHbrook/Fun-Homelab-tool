@@ -1,2 +1,420 @@
-# Fun-Homelab-tool
-A fun homelab tool
+# 🐠 Tidepool
+
+**Your homelab, as a living aquarium.**
+
+Tidepool turns every Docker container on your NAS into a creature swimming in an
+animated reef. Plex is a big striped angelfish, Postgres a crab scuttling along the
+sand, cloudflared a drifting jellyfish, Home Assistant an octopus. They grow with
+memory use, swim faster when CPU is high, turn green and sink when a healthcheck
+fails, and float belly-up when they crash. A journal tells you, in plain words,
+what happened while you were asleep.
+
+It's a glanceable wall-tablet toy that also works as a health view.
+
+![Night reef](docs/screenshots/night-reef.jpg)
+
+| Real Docker, real drama | Creature card + journal |
+|---|---|
+| ![Real containers: a CPU burner zooming, OOM and crashed ghosts, a sick fish, a napper](docs/screenshots/real-docker-drama.jpg) | ![Day mode with a creature card and the journal](docs/screenshots/day-card-journal.jpg) |
+| **Records & census** | **Phone** |
+| ![Hall of fame and species census](docs/screenshots/records.jpg) | <img src="docs/screenshots/mobile-tank.jpg" width="180"> <img src="docs/screenshots/mobile-card.jpg" width="180"> |
+
+The "real Docker" shot is from the end-to-end test on a Mac: a CPU burner (speed
+lines), an OOM-killed and a crashed container (ghosts, belly-up near the surface),
+a failing healthcheck (green, tilted) and a cleanly stopped container (napping on
+the sand). The water turned murky because the tank's mood dropped.
+
+---
+
+## Contents
+
+- [What you get](#what-you-get)
+- [Deploy on the UGREEN NAS](#deploy-on-the-ugreen-nas)
+- [Configuration](#configuration)
+- [Field guide: how to read the tank](#field-guide-how-to-read-the-tank)
+- [Container labels](#container-labels)
+- [Home Assistant](#home-assistant)
+- [API](#api)
+- [Security](#security)
+- [Development](#development)
+- [Troubleshooting](#troubleshooting)
+
+## What you get
+
+- **A live reef** rendered on a canvas: day/night light that follows your clock,
+  god rays, swaying kelp, bubbles that rise faster when there's more network
+  traffic, and water that gets murky when the tank is unhappy.
+- **8 species by role**: fish (apps), angelfish (media + *arr), crabs (databases),
+  jellyfish (proxies/VPN/DNS), octopuses (home automation), pufferfish (monitoring),
+  seahorses (AI/ML), turtles (backup & sync). Picked from image and container name,
+  overridable with a label.
+- **Schools**: every Compose project shares a colour family, so a stack reads as a
+  school (all of Immich is one colour).
+- **Body language**: size = memory, speed = CPU, plus a look for each condition:
+  thriving, busy (speed lines, puffed-up puffers), hatching (in an egg), sick
+  (green, tilted, sinking), frantic (restart loop: spinning), frozen (paused: ice
+  cube), sleeping (exit 0: napping on the sand, *z z z*), ghost (crash or OOM:
+  belly-up near the surface).
+- **The journal**: a narrated, persistent history. *"Plex molted into shiny new
+  scales: image updated"*, *"Immich ML ate too much and burst: killed by the
+  kernel: out of memory"*, *"Sonarr did a backflip: container restarted"*. Filter by
+  trouble / hiccups / good news. Because Tidepool remembers the last state of every
+  creature, it also notices what changed **while it was offline**.
+- **Water clarity** (0-100): a mood score from sick, thrashing and crashed
+  creatures and recent bad events. Shown in the top bar and exposed to Home
+  Assistant with an RGB colour for your lights.
+- **Creature cards**: CPU, memory (with limit), network in/out, uptime, processes,
+  age in the tank, incident and update counts, a 24-hour CPU/memory sparkline, the
+  creature's own history, and a rename button.
+- **Records**: Elder (longest uptime), Heavyweight, Zoomies, Chatterbox, Phoenix
+  (most incidents), Fashionista (most image updates), Old-timer, Hatchling, plus a
+  species census and a list of schools.
+- **Find**: search filters the list and dims every other creature in the tank.
+  Understands `is:sick`, `is:ghost`, `species:crab`, `project:immich`.
+- **Feeding**: tap open water to drop food. Nearby creatures come to eat. (Purely
+  for fun. Nothing happens to your containers.)
+- **Kiosk mode** for a wall tablet: `http://nas:8765/?kiosk` hides the buttons,
+  shows a clock, and fades the chrome after a few seconds.
+- **Notifications** (optional): POST to a Home Assistant webhook, ntfy, or any
+  JSON endpoint when a creature gets sick, dies, is OOM-killed or starts thrashing.
+  Rate-limited per creature.
+- **Works on phones**: panels become bottom sheets; add it to your home screen.
+- **Demo mode**: a simulated homelab with its own little dramas, for trying it
+  without Docker access.
+- **Small and gentle**: an 11 MB Go binary in a ~20 MB distroless image (5 MB
+  compressed), about 12 MB of RAM, SQLite in a volume, read-only access to Docker through a socket proxy.
+
+## Deploy on the UGREEN NAS
+
+The NAS is `linux/amd64` (checked: x86_64, Debian 12, Docker 29.6). The image builds
+for amd64 and arm64.
+
+The NAS already has ports 2375, 3001, 5055, 7171, 7878, 8000, 8001, 8080, 8181,
+8888, 8989, 9696 and 9898 in use, so Tidepool uses **8765**.
+
+### Option A: build on the NAS (simplest)
+
+SSH into the NAS, then:
+
+```bash
+cd /volume1/docker   # or wherever you keep compose projects
+git clone https://github.com/MattHbrook/Fun-Homelab-tool.git tidepool
+cd tidepool
+cp .env.example .env   # optional: set TIDEPOOL_TANK_NAME, TZ, notifications...
+docker compose up -d --build
+```
+
+The repo is private, so `git clone` needs your GitHub credentials (a personal access
+token as the password, or `gh auth login` if the GitHub CLI is on the NAS). If you'd
+rather not put credentials on the NAS, use option B.
+
+Open **http://&lt;nas-ip&gt;:8765**.
+
+### Option B: build on the Mac, copy the image over
+
+On the Mac, from this repo:
+
+```bash
+docker buildx build --platform linux/amd64 --build-arg VERSION=1.0.0 -t tidepool:1.0.0 --output type=docker,dest=tidepool-1.0.0.tar .
+```
+
+```bash
+ssh <you>@<nas-ip> mkdir -p /volume1/docker/tidepool
+```
+
+```bash
+scp tidepool-1.0.0.tar docker-compose.yml .env.example <you>@<nas-ip>:/volume1/docker/tidepool/
+```
+
+Then on the NAS:
+
+```bash
+cd /volume1/docker/tidepool && docker load -i tidepool-1.0.0.tar && cp .env.example .env
+```
+
+```bash
+docker compose up -d --no-build
+```
+
+Compose finds `tidepool:1.0.0` locally and doesn't need the source.
+
+### Option C: UGREEN's Docker app (Projects)
+
+In the UGREEN Docker app, create a **Project**, point it at the folder from option A
+or B, and paste `docker-compose.yml`. It's a normal Compose project named
+`fun-homelab-tool`.
+
+### Updating
+
+```bash
+cd /volume1/docker/tidepool && git pull && docker compose up -d --build
+```
+
+Your journal, nicknames and history live in the `fun-homelab-tool_tidepool-data`
+volume and survive updates. Tidepool will even journal its own molt.
+
+### Removing
+
+```bash
+docker compose down        # keeps the data volume
+docker compose down -v     # also deletes the journal and history
+```
+
+## Configuration
+
+Everything is optional. Put settings in `.env` (see [`.env.example`](.env.example));
+Compose passes them to the container.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `TIDEPOOL_PORT` | `8765` | Port published on the NAS (Compose only). |
+| `TZ` | `America/Chicago` | Time zone for logs. The UI uses your browser's clock for day/night. |
+| `TIDEPOOL_TANK_NAME` | `Tidepool` | Name in the top bar and browser tab. |
+| `TIDEPOOL_HIDE` | *(none)* | Comma-separated name globs to leave out, e.g. `buildx_*,*-tmp`. |
+| `TIDEPOOL_SHOW_STOPPED` | `true` | Show stopped containers as nappers and ghosts. |
+| `TIDEPOOL_POLL_INTERVAL` | `5s` | How often to list containers. Docker events also trigger an immediate refresh. |
+| `TIDEPOOL_STATS_INTERVAL` | `10s` | How often to sample CPU/memory/network (min `2s`). |
+| `TIDEPOOL_STATS_CONCURRENCY` | `6` | Parallel stats requests. |
+| `TIDEPOOL_HISTORY_RETENTION` | `7d` | Per-minute CPU/memory history to keep. Accepts `d`, `h`, `m`. |
+| `TIDEPOOL_JOURNAL_RETENTION` | `90d` | Journal entries to keep. |
+| `TIDEPOOL_AUTH_USER` / `TIDEPOOL_AUTH_PASSWORD` | *(off)* | HTTP basic auth for the UI and API (not `/healthz`). Set both. |
+| `TIDEPOOL_NOTIFY_URL` | *(off)* | Webhook to POST notable events to. |
+| `TIDEPOOL_NOTIFY_FORMAT` | `json` | `json` (Home Assistant / generic) or `ntfy`. |
+| `TIDEPOOL_NOTIFY_EVENTS` | `sick,died,overate,frantic` | Journal kinds to send, or `all`. |
+| `TIDEPOOL_NOTIFY_COOLDOWN` | `15m` | Minimum gap between repeats for the same creature and kind. |
+| `TIDEPOOL_BASE_URL` | *(none)* | Public URL, used for click-through links in notifications. |
+| `TIDEPOOL_DEMO` | `false` | Simulated homelab, no Docker needed. Uses a separate database file. |
+| `TIDEPOOL_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
+| `TIDEPOOL_LISTEN` | `:8765` | Listen address inside the container. |
+| `TIDEPOOL_DATA_DIR` | `/data` | Where `tidepool.db` lives. |
+| `DOCKER_HOST` | `tcp://socket-proxy:2375` in Compose | `unix:///path`, `tcp://host:port` or `http(s)://`. |
+
+Invalid values stop startup with a message naming every bad setting.
+
+**Using your existing socket proxy instead.** The NAS already runs
+`tecnativa/docker-socket-proxy` on port 2375. You can delete the `socket-proxy`
+service and set `DOCKER_HOST=tcp://<nas-ip>:2375`, as long as that proxy has
+`CONTAINERS=1`, `EVENTS=1` and `INFO=1`. The bundled one is recommended: it's
+read-only and on a private network.
+
+## Field guide: how to read the tank
+
+| Species | Role | Picked when the name or image mentions... |
+|---|---|---|
+| Fish | Apps | anything else |
+| Angelfish | Media | plex, jellyfin, *arr, qbittorrent, immich, audiobookshelf, tautulli, seerr... |
+| Crab | Databases & caches (live on the sand) | postgres, mariadb, redis, valkey, mongo, influx... |
+| Jellyfish | Network | cloudflared, traefik, nginx, gluetun, pihole, adguard, proxy, vpn... |
+| Octopus | Home automation | home-assistant, mosquitto, zigbee2mqtt, govee, music-assistant... |
+| Pufferfish | Monitoring | netdata, grafana, uptime-kuma, dozzle, portainer, watchtower... |
+| Seahorse | AI / ML | machine-learning, ollama, whisper, frigate, open-webui... |
+| Turtle | Backup & sync | restic, borg, kopia, duplicati, syncthing, rclone... |
+
+| Look | Docker state | Meaning |
+|---|---|---|
+| Swimming normally | running | Thriving |
+| Speed lines, puffed up | running, CPU ≥ 85% of a core | Busy |
+| Inside a wobbling egg | created, or `health: starting` | Hatching |
+| Green, tilted, sinking, green bubbles | running, `unhealthy` | Sick |
+| Spinning in a panic | restarting | Frantic |
+| Ice cube | paused | Frozen |
+| Grey, on the sand, *z z z* | exited 0 or 143 (SIGTERM) | Napping |
+| Translucent, belly-up near the surface, ✕ eyes | exited non-zero, OOM-killed, dead | Ghost |
+
+**Size** is logarithmic in working-set memory (32 MB ≈ normal, ~2 GB+ = max).
+**Speed** follows CPU on a saturating curve. **Colour** comes from the Compose
+project (stable per stack) or the name.
+
+**Journal entries**: hatched (new container), molted (recreated with a new image:
+an update), reborn (recreated, same image), woke up, napping, went belly-up (with
+the exit code explained: 137 = SIGKILL, 139 = segfault...), ate too much (OOM), did
+a backflip (restart), thrashing (restart loop), green around the gills (unhealthy),
+perked up (healthy again), froze / thawed (pause), swam away (removed), swam back.
+
+## Container labels
+
+Add these to any container (in its own compose file) to customise it:
+
+```yaml
+labels:
+  tidepool.species: octopus      # fish | angelfish | crab | jellyfish | octopus | puffer | seahorse | turtle
+  tidepool.nickname: "Sir Plexalot"
+  tidepool.hue: "200"            # 0-359
+  tidepool.hide: "true"          # leave it out of the tank
+```
+
+You can also rename any creature from its card in the UI (stored in Tidepool's database;
+an empty name restores the automatic one).
+
+## Home Assistant
+
+**Tank mood as a sensor**: `GET /api/ha` returns a flat object designed for a REST
+sensor:
+
+```json
+{"state":"Murky","mood":53,"color":"#fbbf24","rgb":[251,191,36],"fish":10,"running":7,
+ "sick":1,"ghosts":2,"sleeping":1,"sick_names":["tp-e2e-sick"],"ghost_names":["tp-e2e-crash","tp-e2e-oom"],
+ "reasons":["1 sick creature","2 ghosts","3 bad events in the last hour"],
+ "last_event":"...","connected":true}
+```
+
+```yaml
+# configuration.yaml
+sensor:
+  - platform: rest
+    name: Tidepool
+    resource: http://<nas-ip>:8765/api/ha
+    value_template: "{{ value_json.state }}"
+    json_attributes: [mood, rgb, sick, ghosts, sick_names, ghost_names, reasons, last_event]
+    scan_interval: 60
+```
+
+**Light the room in the tank's colour** (Govee via govee2mqtt works):
+
+```yaml
+automation:
+  - alias: Tidepool mood light
+    triggers:
+      - trigger: state
+        entity_id: sensor.tidepool
+    actions:
+      - action: light.turn_on
+        target:
+          entity_id: light.office_lamp
+        data:
+          rgb_color: "{{ state_attr('sensor.tidepool', 'rgb') }}"
+          brightness_pct: 40
+```
+
+**Push notifications**: create an automation with a webhook trigger (e.g.
+`tidepool-alerts`), then set
+`TIDEPOOL_NOTIFY_URL=http://<ha-ip>:8123/api/webhook/tidepool-alerts`. The payload:
+
+```json
+{"source":"tidepool","kind":"overate","severity":"bad","title":"Sir Plex ate too much and burst",
+ "message":"Killed by the kernel: out of memory","fish":"plex","nickname":"Sir Plex",
+ "species":"angelfish","time":"2026-12-24T05:01:43Z","url":"http://nas:8765/#fish=plex"}
+```
+
+```yaml
+automation:
+  - alias: Tidepool alerts
+    triggers:
+      - trigger: webhook
+        webhook_id: tidepool-alerts
+        local_only: true
+    actions:
+      - action: notify.mobile_app_your_phone
+        data:
+          title: "🐠 {{ trigger.json.title }}"
+          message: "{{ trigger.json.message }}"
+          data:
+            url: "{{ trigger.json.url }}"
+```
+
+For **ntfy**, set `TIDEPOOL_NOTIFY_FORMAT=ntfy` and point the URL at your topic.
+
+## API
+
+All JSON. Paths are relative, so it also works behind a reverse proxy sub-path.
+
+| Method & path | Returns |
+|---|---|
+| `GET /healthz` | `{"ok":true,"docker":true,"fish":35}`. 503 if the database is unusable. Never behind auth. |
+| `GET /api/tank` | Full snapshot: host, mood, counts, every creature with its stats. |
+| `GET /api/stream` | Server-Sent Events: `tank` (snapshot), `journal` (new entries), `ping` (every 20 s). |
+| `GET /api/journal?key=&severity=&before=&limit=` | Journal, newest first; `before` is an entry id for paging. |
+| `GET /api/fish/{name}?hours=24` | One creature plus up to 160 history points and its last 30 journal entries. |
+| `PUT /api/fish/{name}/nickname` | Body `{"nickname":"..."}` (`application/json`, max 40 chars; empty resets). |
+| `GET /api/ha` | Home Assistant summary (above). |
+| `GET /api/about` | Version, non-secret settings, species list. |
+
+## Security
+
+- Tidepool **never mounts the Docker socket**. The bundled
+  `tecnativa/docker-socket-proxy` does, read-only, and answers only `GET`s for
+  `/containers`, `/events`, `/info`, `/_ping` and `/version`. Verified in testing:
+  `/images`, `/volumes`, `/networks`, `/secrets` and any `POST` (e.g. restart) get
+  **403**.
+- The proxy sits on an `internal: true` network: no route in from the LAN and no
+  route out to the internet. Only the UI port is published.
+- The Tidepool container runs as uid 65532 on a distroless image with a read-only
+  root filesystem, all capabilities dropped, `no-new-privileges`, and a 128 MB
+  memory cap.
+- Tidepool is read-only towards Docker by design. It can't start, stop or change
+  anything. The only thing you can write is a nickname.
+- Optional basic auth. If you publish Tidepool through Cloudflare, put it behind
+  Cloudflare Access or set `TIDEPOOL_AUTH_*`: container names and images are
+  mildly sensitive.
+- Strict Content-Security-Policy, no external assets, no telemetry.
+
+## Development
+
+Requires Go 1.26+. No CGO (pure-Go SQLite), no Node: the UI is plain ES modules
+served from the binary.
+
+```bash
+go test ./...
+```
+
+```bash
+TIDEPOOL_DEMO=1 TIDEPOOL_DATA_DIR=./data go run ./cmd/tidepool
+```
+
+Then open http://localhost:8765. Against your local Docker instead:
+
+```bash
+TIDEPOOL_DATA_DIR=./data DOCKER_HOST=unix:///var/run/docker.sock go run ./cmd/tidepool
+```
+
+Multi-arch image (no emulation needed for the compile step):
+
+```bash
+docker buildx build --platform linux/amd64,linux/arm64 -t tidepool:dev .
+```
+
+Run the tests inside the build: `docker build --target test .`
+
+### Layout
+
+```
+cmd/tidepool/          entrypoint: serve | healthcheck | version
+internal/docker/       tiny read-only Docker Engine API client (list, inspect, one-shot stats, events, info)
+internal/tank/         the core logic: species, sizing, conditions, journal narration (Diff), mood
+internal/engine/       polling + event loop, stats sampling, persistence, pub/sub of snapshots
+internal/store/        SQLite: creatures' memory, journal, per-minute samples, retention
+internal/server/       HTTP API, SSE stream, Home Assistant summary, basic auth, static files
+internal/notify/       webhook / ntfy notifications with per-creature cooldown
+internal/demo/         a simulated homelab with scripted drama
+web/static/            the UI: tank.js (scene), creatures.js (procedural drawings), app.js (panels)
+```
+
+### How it works
+
+1. The engine lists containers every few seconds and listens to Docker's event
+   stream, so changes show up within about half a second.
+2. Only containers whose state or health changed are re-inspected (exit code, OOM
+   flag, start time, restart count).
+3. `tank.Diff` compares what Tidepool **remembers** (persisted in SQLite) with what
+   Docker reports now and narrates the differences. Restarts are caught even
+   between polls because the container's start time moves.
+4. One-shot stats samples give CPU% (from deltas between samples, like
+   `docker stats`), working-set memory (usage minus inactive file cache) and network
+   rates. A per-minute sample is stored for sparklines.
+5. Snapshots fan out to browsers over SSE. The browser animates everything
+   locally; the server only sends state.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Banner: *Can't reach Docker* | Check the `socket-proxy` container is running: `docker compose ps`, `docker compose logs socket-proxy`. |
+| `open database ... permission denied` | You used a bind mount instead of the named volume. Run `chown -R 65532:65532 <dir>` on it. |
+| Every creature "molted" after a NAS update | They really were recreated with new images, e.g. by a Watchtower run. That's the journal doing its job. |
+| CPU shows 0% right after start | CPU needs two samples; wait one stats interval. |
+| Too many fish | Hide noise with `TIDEPOOL_HIDE` or the `tidepool.hide` label. Creatures also shrink a little in crowded tanks. |
+
+---
+
+Built with care (and many fish puns) as a Christmas-eve project. See
+[docs/IDEA.md](docs/IDEA.md) for why Tidepool beat the other ideas.
