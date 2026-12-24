@@ -452,3 +452,8 @@ body.idle #tank { cursor: none; }
 @media (max-width: 720px) {
   .now-playing { bottom: calc(64px + var(--safe-bottom)); left: 12px; right: auto; }
 }
+/* keep toasts clear of the now-playing shell */
+body.has-music .toasts { bottom: calc(66px + var(--safe-bottom)); }
+@media (max-width: 720px) {
+  body.has-music .toasts { bottom: calc(118px + var(--safe-bottom)); }
+}

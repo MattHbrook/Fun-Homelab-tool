@@ -54,6 +54,7 @@ export class Tank {
     this.running = false;
     this.seasonal = new Seasonal(this);
     this.decor = new Decor(this);
+    this.zones = []; // [{host, label, up, mood}] when watching several Docker hosts
     this.music = null;      // {title, artist, player, bpm} while something plays
     this.musicLevel = 0;    // eases 0..1 so the dance fades in and out
     this.bpm = 100;
@@ -156,9 +157,10 @@ export class Tank {
     let y = lerp(top, bottom, (h * 7.13) % 1);
     if (f.condition === 'ghost') y = rand(this.H * 0.07, this.H * 0.22);
     if (f.condition === 'sleeping') y = this.floorY - this.U;
+    const [z0, z1] = this.zoneRange(f.host);
     return {
       key: f.key, data: null,
-      x: rand(this.W * 0.1, this.W * 0.9),
+      x: rand(z0 + (z1 - z0) * 0.1, z1 - (z1 - z0) * 0.1),
       y,
       vx: 0, vy: 0, dir: Math.random() < 0.5 ? -1 : 1,
       tx: rand(0, this.W), ty: lerp(top, bottom, h),
@@ -174,6 +176,21 @@ export class Tank {
   setTheme(t) { this.theme = t; this.bgKey = ''; }
   setSeason(name) { this.seasonal.set(name); }
   setDecor(list) { this.decor.set(list); }
+  setZones(z) {
+    const next = z && z.length > 1 ? z : [];
+    const changed = next.map(x => x.host).join('|') !== this.zones.map(x => x.host).join('|');
+    this.zones = next;
+    if (changed) for (const e of this.entities.values()) e.retarget = 0;
+  }
+  // Horizontal band [x0, x1] a creature on this host lives in.
+  zoneRange(host) {
+    const n = this.zones.length;
+    if (n < 2) return [0, this.W];
+    let i = this.zones.findIndex(z => z.host === (host || ''));
+    if (i < 0) i = 0;
+    const w = this.W / n;
+    return [i * w, (i + 1) * w];
+  }
   setMusic(m) {
     this.music = m && m.bpm ? m : null;
     if (this.music) this.bpm = this.music.bpm;
@@ -304,6 +321,8 @@ export class Tank {
       const u = e.u;
       let speed = (BASE_SPEED[sp] || 2) * u * Math.max(f.speed || 0, 0.25);
       let minY = H * 0.1, maxY = floorY - u * 1.4;
+      const [zx0, zx1] = this.zoneRange(f.host);
+      const zl = zx0 + u * 2, zr = Math.max(zl + 1, zx1 - u * 2);
       if (sp === 'octopus') minY = H * 0.55;
       if (sp === 'turtle') minY = H * 0.2;
 
@@ -312,7 +331,7 @@ export class Tank {
         e.alpha = Math.max(0, e.alpha - dt * 0.35);
       } else if (cond === 'sleeping') {
         // Rest on the sand.
-        if (e.restX == null) e.restX = clamp(e.x, u * 2, W - u * 2);
+        if (e.restX == null || e.restX < zx0 || e.restX > zx1) e.restX = clamp(e.x, zl, zr);
         e.tx = e.restX; e.ty = floorY - u * (sp === 'crab' ? 0.55 : sp === 'jellyfish' ? 0.2 : 0.65);
         speed = Math.max(speed, 1.6 * u);
       } else if (cond === 'ghost') {
@@ -331,12 +350,12 @@ export class Tank {
       if (free && sp === 'crab' && cond !== 'ghost') {
         e.ty = floorY - u * 0.55;
         if (e.retarget <= 0 || Math.abs(e.tx - e.x) < u * 0.4) {
-          e.tx = clamp(e.x + rand(-W * 0.3, W * 0.3), u * 2, W - u * 2);
+          e.tx = clamp(e.x + rand(-W * 0.3, W * 0.3), zl, zr);
           e.retarget = rand(3, 9);
           e.pause = Math.random() < 0.4 ? rand(1, 4) : 0;
         }
       } else if (free && (e.retarget <= 0 || Math.hypot(e.tx - e.x, e.ty - e.y) < u * 1.2)) {
-        e.tx = rand(u * 2, W - u * 2);
+        e.tx = rand(zl, zr);
         e.ty = rand(minY, Math.max(minY + 10, maxY));
         e.retarget = rand(4, 12) / Math.max(0.5, f.speed || 0.5);
         if (cond === 'frantic') e.retarget = 0.6;
@@ -346,6 +365,7 @@ export class Tank {
       if (free && cond !== 'ghost' && cond !== 'frozen' && cond !== 'hatching' && sp !== 'crab') {
         let best = null, bd = 280;
         for (const p of this.food) {
+          if (p.x < zx0 || p.x > zx1) continue; // stay in your own zone
           const d = Math.hypot(p.x - e.x, p.y - e.y);
           if (d < bd) { bd = d; best = p; }
         }
@@ -568,6 +588,44 @@ export class Tank {
     }
   }
 
+  // Glass panes between zones, as if several tanks stood side by side.
+  drawZoneWalls(ctx) {
+    const n = this.zones.length;
+    if (n < 2) return;
+    for (let i = 1; i < n; i++) {
+      const x = (this.W / n) * i;
+      const g = ctx.createLinearGradient(x - 6, 0, x + 6, 0);
+      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(0.5, `rgba(200,235,255,${0.16 + this.light * 0.1})`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x - 6, 0, 12, this.H);
+      ctx.fillStyle = 'rgba(40,50,60,0.55)';
+      ctx.fillRect(x - 4, this.floorY - 2, 8, this.H - this.floorY + 2);
+    }
+  }
+
+  drawZoneLabels(ctx) {
+    const n = this.zones.length;
+    if (n < 2) return;
+    const w = this.W / n;
+    ctx.font = '600 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    this.zones.forEach((z, i) => {
+      const cx = w * i + w / 2, y = this.floorY + 26;
+      const mood = z.mood || {};
+      const text = z.up ? `${z.label} · ${mood.label || ''} ${mood.score ?? ''}` : `${z.label} · offline`;
+      const tw = ctx.measureText(text).width + 26;
+      ctx.fillStyle = 'rgba(5,20,35,0.55)';
+      ctx.beginPath(); ctx.roundRect(cx - tw / 2, y - 14, tw, 22, 11); ctx.fill();
+      ctx.fillStyle = z.up ? (mood.color || '#5eead4') : '#f87171';
+      ctx.beginPath(); ctx.arc(cx - tw / 2 + 11, y - 3, 4, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#e6f4f1';
+      ctx.fillText(text, cx + 6, y + 1);
+    });
+    ctx.textAlign = 'start';
+  }
+
   drawRays(ctx) {
     const light = this.light;
     const ml = this.reduced ? 0 : this.musicLevel;
@@ -647,6 +705,7 @@ export class Tank {
     this.drawPlants(ctx, false);
     this.seasonal.drawBack(ctx);
     this.decor.draw(ctx);
+    this.drawZoneWalls(ctx);
 
     // marine snow
     const murk = clamp((100 - (this.mood.score ?? 100)) / 100, 0, 1);
@@ -680,6 +739,7 @@ export class Tank {
     for (const e of [...ents].sort((a, b) => rank(b) - rank(a))) this.drawLabel(ctx, e, hl);
     this.decor.drawLabel(ctx);
     this.decor.drawTint(ctx);
+    this.drawZoneLabels(ctx);
 
     // murk overlay
     if (murk > 0.05) {

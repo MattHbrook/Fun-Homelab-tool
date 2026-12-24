@@ -34,6 +34,7 @@ the sand). The water turned murky because the tank's mood dropped.
 - [Field guide: how to read the tank](#field-guide-how-to-read-the-tank)
 - [Container labels](#container-labels)
 - [Home Assistant](#home-assistant)
+- [More than one Docker host](#more-than-one-docker-host)
 - [API](#api)
 - [Security](#security)
 - [Development](#development)
@@ -215,6 +216,7 @@ Compose passes them to the container.
 | `TIDEPOOL_HISTORY_RETENTION` | `7d` | Per-minute CPU/memory history to keep. Accepts `d`, `h`, `m`. |
 | `TIDEPOOL_JOURNAL_RETENTION` | `90d` | Journal entries to keep. |
 | `TIDEPOOL_AUTH_USER` / `TIDEPOOL_AUTH_PASSWORD` | *(off)* | HTTP basic auth for the UI and API (not `/healthz`). Set both. |
+| `TIDEPOOL_HOSTS` | *(none)* | Extra Docker hosts, `name=tcp://ip:2375` comma separated. Each gets its own zone. See [More than one Docker host](#more-than-one-docker-host). |
 | `TIDEPOOL_HA_URL` | *(off)* | Home Assistant base URL, e.g. `http://192.168.1.120:8123`. Turns on the music-reactive tank. |
 | `TIDEPOOL_HA_TOKEN` | *(none)* | Long-lived access token. Required with `TIDEPOOL_HA_URL`. Secret: keep it in `.env`. |
 | `TIDEPOOL_HA_PLAYERS` | *(all)* | `media_player` ids or globs to follow, comma separated. |
@@ -406,6 +408,48 @@ automation:
 ```
 
 For **ntfy**, set `TIDEPOOL_NOTIFY_FORMAT=ntfy` and point the URL at your topic.
+
+## More than one Docker host
+
+Tidepool can watch other machines too (a Mac, a Pi, a second server). Each host
+gets its own zone of the tank, side by side behind a glass pane, with its own
+water-clarity score; creatures stay in their own zone.
+
+**1. On each extra machine**, run a read-only socket proxy so Tidepool can reach
+its Docker API over the LAN:
+
+```yaml
+# docker-compose.yml on the extra machine
+services:
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:3.4
+    restart: unless-stopped
+    environment: { CONTAINERS: 1, EVENTS: 1, INFO: 1, PING: 1, VERSION: 1, POST: 0 }
+    volumes: [/var/run/docker.sock:/var/run/docker.sock:ro]
+    ports: ["2375:2375"]
+```
+
+This port has **no authentication**: anyone who can reach it can list containers
+and read their logs and files. Only publish it on a trusted LAN (or bind it to
+the LAN address, e.g. `192.168.1.50:2375:2375`) and never forward it to the
+internet.
+
+**2. On the NAS**, add the hosts to `.env` and recreate Tidepool:
+
+```bash
+TIDEPOOL_HOSTS=mac=tcp://192.168.1.50:2375,pi=tcp://192.168.1.60:2375
+```
+
+- Your existing containers keep their names, nicknames and history: nothing is
+  migrated. Containers on extra hosts are named `host:container`
+  (`mac:plex`), so two `plex` containers can't be confused. The journal says
+  *"Plex the Wise (mac) restarted"*.
+- If an extra host drops off the network, its zone is marked *offline* and its
+  creatures freeze where they were instead of being journaled as gone. Only the
+  main host being unreachable shows the *Can't reach Docker* banner.
+- `TIDEPOOL_HIDE=plex` hides plex on every host; `mac:*` hides a whole host.
+- Search understands `host:mac` (and `host:main`).
+- Demo mode can fake one: `TIDEPOOL_HOSTS=pi=demo`.
 
 ## API
 

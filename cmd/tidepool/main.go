@@ -125,6 +125,26 @@ func run() error {
 		}
 		cancel()
 	}
+	if len(cfg.Hosts) > 0 {
+		var extras []docker.Named
+		for i, h := range cfg.Hosts {
+			var s docker.Source
+			if cfg.Demo && h.URL == "demo" {
+				d := demo.New(uint64(time.Now().UnixNano())+uint64(i+1)*7919, 5*time.Second)
+				go d.Run(ctx)
+				s = d
+			} else {
+				c, err := docker.New(h.URL)
+				if err != nil {
+					return fmt.Errorf("TIDEPOOL_HOSTS %s: %w", h.Name, err)
+				}
+				s = c
+			}
+			extras = append(extras, docker.Named{Name: h.Name, Src: s})
+			log.Info("extra docker host", "name", h.Name, "url", h.URL)
+		}
+		src = docker.NewMulti(src, extras)
+	}
 
 	n := notify.New(cfg.NotifyURL, cfg.NotifyFormat, cfg.NotifyKinds, cfg.NotifyCooldown, cfg.BaseURL, log)
 	var onEntry func(e tank.Entry)

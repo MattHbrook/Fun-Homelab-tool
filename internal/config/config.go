@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ type Config struct {
 	Listen           string
 	DataDir          string
 	DockerHost       string
+	Hosts            []HostSpec // extra Docker hosts (TIDEPOOL_HOSTS)
 	Demo             bool
 	TankName         string
 	PollInterval     time.Duration
@@ -39,6 +41,41 @@ type Config struct {
 	HAPlayers        []string      // media_player ids or globs to follow; empty = all
 	HADecor          []string      // entity ids or globs to show as reef scenery
 	HAPoll           time.Duration // how often to read Home Assistant
+}
+
+// HostSpec is one extra Docker host: a short name and a DOCKER_HOST-style URL.
+type HostSpec struct {
+	Name string
+	URL  string
+}
+
+var hostName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,19}$`)
+
+// parseHosts reads "mac=tcp://192.168.1.50:2375, pi=tcp://pi.local:2375".
+func parseHosts(v string) ([]HostSpec, []string) {
+	var out []HostSpec
+	var errs []string
+	seen := map[string]bool{}
+	for _, part := range strings.Split(v, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		name, url, ok := strings.Cut(part, "=")
+		name, url = strings.ToLower(strings.TrimSpace(name)), strings.TrimSpace(url)
+		switch {
+		case !ok || url == "":
+			errs = append(errs, fmt.Sprintf("TIDEPOOL_HOSTS: %q should look like name=tcp://host:2375", part))
+		case !hostName.MatchString(name):
+			errs = append(errs, fmt.Sprintf("TIDEPOOL_HOSTS: host name %q: use up to 20 lowercase letters, digits, - or _", name))
+		case seen[name]:
+			errs = append(errs, fmt.Sprintf("TIDEPOOL_HOSTS: host %q listed twice", name))
+		default:
+			seen[name] = true
+			out = append(out, HostSpec{Name: name, URL: url})
+		}
+	}
+	return out, errs
 }
 
 // Getenv abstracts os.Getenv for tests.
@@ -138,6 +175,9 @@ func Load(get Getenv) (Config, error) {
 		HADecor:          list("TIDEPOOL_HA_DECOR", ""),
 		HAPoll:           dur("TIDEPOOL_HA_POLL", 5*time.Second),
 	}
+	hosts, herrs := parseHosts(get("TIDEPOOL_HOSTS"))
+	c.Hosts = hosts
+	errs = append(errs, herrs...)
 	if c.NotifyFormat != "json" && c.NotifyFormat != "ntfy" {
 		errs = append(errs, fmt.Sprintf("TIDEPOOL_NOTIFY_FORMAT: must be json or ntfy, got %q", c.NotifyFormat))
 	}

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -318,5 +319,52 @@ func TestEngineMusicSurvivesRefresh(t *testing.T) {
 	e.SetMusic(nil)
 	if e.Snapshot().Music != nil {
 		t.Fatal("music should clear")
+	}
+}
+
+func TestEngineMultiHostZones(t *testing.T) {
+	nas := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}}
+	nas.set(ctr("n1", "plex", "running", "Up"), ctr("n2", "db", "running", "Up (unhealthy)"))
+	mac := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}}
+	mac.set(ctr("m1", "plex", "running", "Up"), ctr("m2", "scratch", "running", "Up"))
+	pi := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}}
+	pi.set(ctr("p1", "pihole", "running", "Up"))
+	src := docker.NewMulti(nas, []docker.Named{{Name: "mac", Src: mac}, {Name: "pi", Src: pi}})
+	e, st := newEngine(t, filepath.Join(t.TempDir(), "t.db"), src, Config{ShowStopped: true, Hide: []string{"scratch", "pi:*"}})
+	ctx := context.Background()
+	e.refreshInfo(ctx)
+	e.refresh(ctx, nil)
+
+	snap := e.Snapshot()
+	keys := map[string]string{}
+	for _, f := range snap.Fish {
+		keys[f.Key] = f.Host
+	}
+	if len(keys) != 3 || keys["plex"] != "" || keys["db"] != "" || keys["mac:plex"] != "mac" {
+		t.Fatalf("fish %v", keys)
+	}
+	if len(snap.Zones) != 3 {
+		t.Fatalf("zones %+v", snap.Zones)
+	}
+	z := map[string]Zone{}
+	for _, x := range snap.Zones {
+		z[x.Host] = x
+	}
+	if z[""].Counts.Total != 2 || z[""].Counts.Sick != 1 || z[""].Label != "nas" {
+		t.Errorf("main zone %+v", z[""])
+	}
+	if z["mac"].Counts.Total != 1 || z["mac"].Mood.Score <= z[""].Mood.Score {
+		t.Errorf("mac zone should be calmer than the one with a sick db: %+v vs %+v", z["mac"], z[""])
+	}
+	if z["pi"].Counts.Total != 0 {
+		t.Errorf("pi is hidden: %+v", z["pi"])
+	}
+
+	// Journal names say which host a creature lives on.
+	mac.set(ctr("m1", "plex", "exited", "Exited (1) 1 second ago"), ctr("m2", "scratch", "running", "Up"))
+	e.refresh(ctx, nil)
+	entries, _ := st.Journal(ctx, store.JournalQuery{Key: "mac:plex", Limit: 5})
+	if len(entries) == 0 || !strings.Contains(entries[0].Nickname, "(mac)") {
+		t.Fatalf("entries %+v", entries)
 	}
 }

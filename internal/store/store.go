@@ -275,6 +275,25 @@ func (s *Store) CountSince(ctx context.Context, severity string, t time.Time) (i
 	return n, err
 }
 
+// CountSinceByKey counts journal entries of a severity since t, per creature key.
+func (s *Store) CountSinceByKey(ctx context.Context, severity string, t time.Time) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key, COUNT(*) FROM journal WHERE severity=? AND ts>=? GROUP BY key`, severity, unix(t))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var k string
+		var n int
+		if err := rows.Scan(&k, &n); err != nil {
+			return nil, err
+		}
+		out[k] = n
+	}
+	return out, rows.Err()
+}
+
 // Sample is one per-minute metric point.
 type Sample struct {
 	Time time.Time `json:"t"`

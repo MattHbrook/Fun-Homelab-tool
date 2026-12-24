@@ -42,6 +42,19 @@ type Host struct {
 	Arch          string `json:"arch"`
 }
 
+// Zone is one Docker host's part of the tank.
+type Zone struct {
+	Host   string    `json:"host"`  // "" for the main host
+	Label  string    `json:"label"` // display name
+	Up     bool      `json:"up"`
+	Error  string    `json:"error,omitempty"`
+	Mood   tank.Mood `json:"mood"`
+	Counts Counts    `json:"counts"`
+}
+
+// hosted is implemented by sources that span several Docker hosts.
+type hosted interface{ HostStates() []docker.HostState }
+
 // Counts summarise the tank population.
 type Counts struct {
 	Total    int `json:"total"`
@@ -66,6 +79,7 @@ type Snapshot struct {
 	MemTotal  uint64      `json:"memTotal"`        // sum of working sets
 	Music     *ha.Track   `json:"music,omitempty"` // what's playing, if Home Assistant is set up
 	Decor     []ha.Decor  `json:"decor,omitempty"` // Home Assistant entities shown as scenery
+	Zones     []Zone      `json:"zones,omitempty"` // one per Docker host, when there are several
 }
 
 // Update is pushed to subscribers.
@@ -331,8 +345,13 @@ func (e *Engine) hidden(c docker.Container) bool {
 		return true
 	}
 	name := c.Name()
+	_, bare := tank.SplitHost(name)
 	for _, pat := range e.cfg.Hide {
 		if ok, _ := path.Match(pat, name); ok {
+			return true
+		}
+		// "plex" hides plex on every host; "mac:*" hides a whole host.
+		if ok, _ := path.Match(pat, bare); ok && bare != name {
 			return true
 		}
 	}
@@ -548,6 +567,9 @@ func (e *Engine) namerLocked() tank.Namer {
 	return func(o tank.Observation) (string, string) {
 		r := e.records[o.Name]
 		f := tank.Derive(o, r.Nickname, r.FirstSeen, r.Restarts, r.Molts)
+		if f.Host != "" {
+			return f.Nickname + " (" + f.Host + ")", f.Species
+		}
 		return f.Nickname, f.Species
 	}
 }
@@ -624,6 +646,9 @@ func (e *Engine) rebuildLocked(now time.Time) {
 		Counts: counts, Fish: fish, UpdatedAt: now, Connected: e.connected, Error: e.lastErr,
 		Demo: e.cfg.Demo, CPUTotal: float64(int(cpu*10)) / 10, MemTotal: mem,
 		Music: e.music, Decor: e.decor,
+	}
+	if h, ok := e.src.(hosted); ok {
+		e.snap.Zones = e.zonesLocked(h.HostStates(), fish, hourAgo)
 	}
 }
 
@@ -775,4 +800,50 @@ func (e *Engine) SetDecor(d []ha.Decor) {
 	snap.Fish = append([]tank.Fish(nil), e.snap.Fish...)
 	e.mu.Unlock()
 	e.publish(Update{Snapshot: &snap})
+}
+
+// zonesLocked splits the tank by Docker host, each with its own mood.
+func (e *Engine) zonesLocked(hosts []docker.HostState, fish []tank.Fish, since time.Time) []Zone {
+	bad, _ := e.st.CountSinceByKey(context.Background(), tank.SevBad, since)
+	warn, _ := e.st.CountSinceByKey(context.Background(), tank.SevWarn, since)
+	zones := make([]Zone, 0, len(hosts))
+	for _, h := range hosts {
+		var zf []tank.Fish
+		var c Counts
+		for _, f := range fish {
+			if f.Host != h.Name {
+				continue
+			}
+			zf = append(zf, f)
+			c.Total++
+			switch f.Condition {
+			case tank.CondSick:
+				c.Sick++
+			case tank.CondSleeping, tank.CondFrozen:
+				c.Sleeping++
+			case tank.CondGhost:
+				c.Ghosts++
+			}
+			if f.State == "running" {
+				c.Running++
+			}
+		}
+		nb, nw := 0, 0
+		for k, n := range bad {
+			if hk, _ := tank.SplitHost(k); hk == h.Name && k != "" {
+				nb += n
+			}
+		}
+		for k, n := range warn {
+			if hk, _ := tank.SplitHost(k); hk == h.Name && k != "" {
+				nw += n
+			}
+		}
+		label := h.Label
+		if label == "" {
+			label = e.host.Name
+		}
+		zones = append(zones, Zone{Host: h.Name, Label: label, Up: h.Up, Error: h.Error, Mood: tank.MoodOf(zf, nb, nw), Counts: c})
+	}
+	return zones
 }

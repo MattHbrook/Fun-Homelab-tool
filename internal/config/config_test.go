@@ -84,3 +84,19 @@ func TestHomeAssistant(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+func TestHosts(t *testing.T) {
+	c, err := Load(env(map[string]string{"TIDEPOOL_HOSTS": " Mac=tcp://192.168.1.50:2375 , pi=unix:///x.sock,"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Hosts) != 2 || c.Hosts[0] != (HostSpec{"mac", "tcp://192.168.1.50:2375"}) || c.Hosts[1].Name != "pi" {
+		t.Fatalf("%+v", c.Hosts)
+	}
+	_, err = Load(env(map[string]string{"TIDEPOOL_HOSTS": "nope,bad name=tcp://x:1,a=tcp://x:1,a=tcp://y:1"}))
+	for _, want := range []string{`"nope"`, `"bad name"`, "listed twice"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want %s in %v", want, err)
+		}
+	}
+}

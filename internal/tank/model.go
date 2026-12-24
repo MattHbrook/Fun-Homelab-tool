@@ -20,7 +20,8 @@ const (
 
 // Fish is one container as seen by the tank. It is what the UI renders.
 type Fish struct {
-	Key       string    `json:"key"` // container name: stable across recreates
+	Key       string    `json:"key"`            // container name: stable across recreates
+	Host      string    `json:"host,omitempty"` // extra Docker host ("" = the main one)
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	Nickname  string    `json:"nickname"`
@@ -140,15 +141,17 @@ func ConditionOf(o Observation) string {
 func Derive(o Observation, nickname string, firstSeen time.Time, restarts, molts int) Fish {
 	project := o.Labels["com.docker.compose.project"]
 	service := o.Labels["com.docker.compose.service"]
-	species := ClassifySpecies(o.Name, o.Image, o.Labels)
+	host, bare := SplitHost(o.Name)
+	species := ClassifySpecies(bare, o.Image, o.Labels)
 	if nickname == "" {
 		nickname = strings.TrimSpace(o.Labels["tidepool.nickname"])
 	}
 	if nickname == "" {
-		nickname = Nickname(o.Name)
+		nickname = Nickname(bare)
 	}
 	f := Fish{
 		Key:       o.Name,
+		Host:      host,
 		ID:        o.ID,
 		Name:      o.Name,
 		Nickname:  nickname,
@@ -207,4 +210,13 @@ func Rate(prev, cur uint64, dt time.Duration) float64 {
 		return 0
 	}
 	return float64(cur-prev) / dt.Seconds()
+}
+
+// SplitHost splits a creature key "host:name" (a container on an extra Docker
+// host) into its parts. Keys on the main host have no prefix.
+func SplitHost(key string) (host, name string) {
+	if i := strings.IndexByte(key, ':'); i > 0 {
+		return key[:i], key[i+1:]
+	}
+	return "", key
 }

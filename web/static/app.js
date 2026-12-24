@@ -118,6 +118,7 @@ tank.start();
 function renderNowPlaying(m) {
   const box = $('#now-playing');
   box.hidden = !m;
+  document.body.classList.toggle('has-music', !!m);
   if (!m) return;
   $('#np-title').textContent = m.title;
   $('#np-artist').textContent = m.artist ? ' · ' + m.artist : '';
@@ -152,6 +153,7 @@ function applySnapshot(snap) {
   tank.setMood(snap.mood);
   tank.setMusic(snap.music || null);
   tank.setDecor(snap.decor || []);
+  tank.setZones(snap.zones || []);
   renderNowPlaying(snap.music);
   tank.setNet(snap.fish.reduce((a, f) => a + (f.netRx || 0) + (f.netTx || 0), 0));
 
@@ -370,6 +372,7 @@ function matches(f, q) {
     }
     if (term.startsWith('species:')) return f.species === term.slice(8);
     if (term.startsWith('project:')) return (f.project || '') === term.slice(8);
+    if (term.startsWith('host:')) return (f.host || '') === term.slice(5) || (!f.host && term.slice(5) === 'main');
     const hay = `${f.name} ${f.nickname} ${f.image} ${f.project || ''} ${f.species} ${ROLE[f.species]} ${f.condition}`.toLowerCase();
     return hay.includes(term);
   });
@@ -472,7 +475,7 @@ async function renderGuide() {
       el('li', {}, 'Keys: ', el('kbd', { text: 'J' }), ' journal, ', el('kbd', { text: 'C' }), ' creatures, ', el('kbd', { text: 'R' }), ' records, ',
         el('kbd', { text: 'L' }), ' name tags, ', el('kbd', { text: 'S' }), ' sound, ', el('kbd', { text: 'F' }), ' fullscreen, ', el('kbd', { text: '/' }), ' search, ', el('kbd', { text: 'Esc' }), ' close.'),
       el('li', {}, 'Add ', el('code', { text: '?kiosk' }), ' to the URL for a wall tablet: no buttons, a clock, auto-hiding chrome.'),
-      el('li', {}, 'Search understands ', el('code', { text: 'is:sick' }), ', ', el('code', { text: 'species:crab' }), ', ', el('code', { text: 'project:immich' }), '.'),
+      el('li', {}, 'Search understands ', el('code', { text: 'is:sick' }), ', ', el('code', { text: 'species:crab' }), ', ', el('code', { text: 'project:immich' }), ', ', el('code', { text: 'host:mac' }), '.'),
       el('li', {}, 'The reef dresses up in late October, December, New Year and mid-February. Preview with ',
         el('code', { text: '?season=winter' }), ' (or halloween, newyear, valentine, none).',
         tank.seasonal.name ? ' ' + SEASON_TEXT[tank.seasonal.name] : '')),
@@ -599,6 +602,7 @@ function updateCard() {
   put($('#card-chips'), 
     el('span', { class: `pill ${f.condition}`, text: f.condition }),
     el('span', { class: 'pill', text: `${ROLE[f.species]} · ${f.species}` }),
+    f.host ? el('span', { class: 'pill', text: `host: ${f.host}` }) : null,
     f.project ? el('span', { class: 'pill', text: `school: ${f.project}` }) : null,
     f.health ? el('span', { class: 'pill', text: `health: ${f.health}` }) : null,
   );
