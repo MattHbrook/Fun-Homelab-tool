@@ -411,3 +411,16 @@ body.idle #tank { cursor: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* ---------- log tail on the card ---------- */
+.logs { margin-top: 14px; }
+.logs summary { cursor: pointer; font-weight: 600; font-size: 13px; padding: 4px 0; user-select: none; }
+.logs summary .muted { font-weight: 400; margin-left: 6px; font-size: 12px; }
+.logview {
+  margin: 6px 0 0; max-height: 240px; overflow: auto; padding: 8px 10px;
+  background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px;
+  font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere; color: #d7e3ea;
+}
+.logview time { color: var(--muted); }
+.logview .err { color: #fca5a5; }

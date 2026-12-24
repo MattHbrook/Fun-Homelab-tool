@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"path"
 	"sort"
@@ -724,4 +725,26 @@ func (e *Engine) SetNickname(ctx context.Context, key, nickname string) error {
 	e.mu.Unlock()
 	e.publish(Update{Snapshot: &snap})
 	return nil
+}
+
+// ErrNoFish is returned for a key that isn't in the tank (or is hidden).
+var ErrNoFish = errors.New("no such creature")
+
+// ErrLogsUnsupported is returned when the Docker source can't read logs.
+var ErrLogsUnsupported = errors.New("this tank can't read logs")
+
+// Logs tails a creature's container output: the last `tail` lines, then new
+// ones until ctx ends or the container stops. Hidden containers are not in the
+// tank, so they can't be read here either.
+func (e *Engine) Logs(ctx context.Context, key string, tail int) (<-chan docker.LogLine, <-chan error, error) {
+	f, ok := e.Fish(key)
+	if !ok || f.ID == "" {
+		return nil, nil, ErrNoFish
+	}
+	ls, ok := e.src.(docker.LogSource)
+	if !ok {
+		return nil, nil, ErrLogsUnsupported
+	}
+	lines, errs := ls.Logs(ctx, f.ID, tail, true)
+	return lines, errs, nil
 }

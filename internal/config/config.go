@@ -33,6 +33,7 @@ type Config struct {
 	LogLevel         string
 	BaseURL          string // public URL, used in notification links
 	Seasons          bool   // seasonal decorations in the UI
+	Logs             bool   // show container logs on creature cards
 }
 
 // Getenv abstracts os.Getenv for tests.
@@ -125,6 +126,7 @@ func Load(get Getenv) (Config, error) {
 		LogLevel:         strings.ToLower(str("TIDEPOOL_LOG_LEVEL", "info")),
 		BaseURL:          strings.TrimRight(str("TIDEPOOL_BASE_URL", ""), "/"),
 		Seasons:          boolean("TIDEPOOL_SEASONS", true),
+		Logs:             boolean("TIDEPOOL_LOGS", false),
 	}
 	if c.NotifyFormat != "json" && c.NotifyFormat != "ntfy" {
 		errs = append(errs, fmt.Sprintf("TIDEPOOL_NOTIFY_FORMAT: must be json or ntfy, got %q", c.NotifyFormat))

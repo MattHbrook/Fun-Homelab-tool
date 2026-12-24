@@ -141,12 +141,12 @@ func run() error {
 
 	srv := &server.Server{
 		Tank: eng, Store: st, Static: web.Static(), User: cfg.BasicAuthUser, Pass: cfg.BasicAuthPass,
-		Log: log, Version: version,
+		Log: log, Version: version, Logs: cfg.Logs,
 		Settings: map[string]any{
 			"tankName": cfg.TankName, "demo": cfg.Demo, "pollInterval": cfg.PollInterval.String(),
 			"statsInterval": cfg.StatsInterval.String(), "showStopped": cfg.ShowStopped,
 			"hide": cfg.Hide, "notifications": n != nil, "auth": cfg.BasicAuthUser != "",
-			"historyRetention": cfg.SampleRetention.String(), "seasons": cfg.Seasons,
+			"historyRetention": cfg.SampleRetention.String(), "seasons": cfg.Seasons, "logs": cfg.Logs,
 		},
 	}
 	httpSrv := &http.Server{

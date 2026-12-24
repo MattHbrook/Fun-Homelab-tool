@@ -486,6 +486,7 @@ function openCard(key) {
   updateCard();
   loadDetail(key);
   startPortrait();
+  setupLogs(key);
 }
 
 function closeCard() {
@@ -494,8 +495,74 @@ function closeCard() {
   $('#card').classList.remove('open');
   $('#card').setAttribute('aria-hidden', 'true');
   cancelAnimationFrame(portraitRAF);
+  stopLogs();
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 }
+
+// ---------- logs (TIDEPOOL_LOGS=true) ----------
+// The stream only runs while the Logs section is expanded on an open card.
+const MAX_LOG_LINES = 300;
+let logES = null, logKey = null;
+function stopLogs() {
+  if (logES) { logES.close(); logES = null; }
+  logKey = null;
+}
+async function setupLogs(key) {
+  stopLogs();
+  const a = await loadAbout();
+  const box = $('#card-logs');
+  box.hidden = !(a.settings && a.settings.logs);
+  if (box.hidden || state.selected !== key) return;
+  logKey = key;
+  $('#logview').replaceChildren();
+  $('#logs-status').textContent = '';
+  box.open = store.get('logsOpen', false);
+  if (box.open) startLogs(key);
+}
+function startLogs(key) {
+  if (logES) logES.close();
+  const view = $('#logview');
+  view.replaceChildren();
+  $('#logs-status').textContent = 'connecting…';
+  const es = logES = new EventSource('api/fish/' + encodeURIComponent(key) + '/logs?tail=80');
+  es.addEventListener('line', ev => {
+    if (es !== logES) return;
+    const l = JSON.parse(ev.data);
+    const near = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
+    const row = document.createElement('div');
+    row.className = l.s === 'stderr' ? 'err' : '';
+    if (l.t) {
+      const t = document.createElement('time');
+      t.textContent = new Date(l.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      row.append(t, ' ');
+    }
+    row.append(l.text);
+    view.append(row);
+    while (view.childElementCount > MAX_LOG_LINES) view.firstElementChild.remove();
+    if (near) view.scrollTop = view.scrollHeight;
+    $('#logs-status').textContent = 'live';
+  });
+  es.addEventListener('end', () => {
+    if (es !== logES) return;
+    es.close();
+    $('#logs-status').textContent = view.childElementCount ? 'stopped' : 'no output';
+  });
+  es.addEventListener('failed', ev => {
+    if (es !== logES) return;
+    es.close();
+    $('#logs-status').textContent = 'error: ' + (JSON.parse(ev.data).error || 'unknown');
+  });
+  es.onerror = () => {
+    if (es !== logES) return;
+    if (es.readyState === EventSource.CLOSED) $('#logs-status').textContent = 'unavailable';
+  };
+}
+$('#card-logs').addEventListener('toggle', () => {
+  const open = $('#card-logs').open;
+  store.set('logsOpen', open);
+  if (open && logKey && state.selected === logKey && !logES) startLogs(logKey);
+  else if (!open && logES) { logES.close(); logES = null; $('#logs-status').textContent = ''; }
+});
 $('#card-close').addEventListener('click', closeCard);
 
 async function loadDetail(key) {

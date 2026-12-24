@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"mime"
@@ -15,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/docker"
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/engine"
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/store"
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
@@ -28,6 +30,11 @@ type Tank interface {
 	SetNickname(ctx context.Context, key, nickname string) error
 }
 
+// LogTank is implemented by tanks that can tail container logs.
+type LogTank interface {
+	Logs(ctx context.Context, key string, tail int) (<-chan docker.LogLine, <-chan error, error)
+}
+
 // Server holds dependencies.
 type Server struct {
 	Tank     Tank
@@ -38,10 +45,17 @@ type Server struct {
 	Log      *slog.Logger
 	Version  string
 	Settings map[string]any // non-secret settings shown in the UI
+	Logs     bool           // serve /api/fish/{key}/logs (TIDEPOOL_LOGS)
+
+	logSlots chan struct{} // caps concurrent log streams
 }
+
+// MaxLogStreams caps how many log tails can be open at once.
+const MaxLogStreams = 8
 
 // Handler builds the HTTP handler.
 func (s *Server) Handler() http.Handler {
+	s.logSlots = make(chan struct{}, MaxLogStreams)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /api/tank", s.tank)
@@ -49,6 +63,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/journal", s.journal)
 	mux.HandleFunc("GET /api/fish/{key}", s.fish)
 	mux.HandleFunc("PUT /api/fish/{key}/nickname", s.nickname)
+	mux.HandleFunc("GET /api/fish/{key}/logs", s.logs)
 	mux.HandleFunc("GET /api/ha", s.ha)
 	mux.HandleFunc("GET /api/about", s.about)
 	mux.Handle("GET /", s.static())
@@ -244,6 +259,87 @@ func (s *Server) fish(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"fish": f, "samples": Downsample(samples, 160), "journal": entries,
 	})
+}
+
+// logs streams a creature's recent and new log lines as Server-Sent Events:
+// "line" events ({t, s, text}), then "end" when the container's output ends,
+// or "failed" with a message.
+func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
+	lt, ok := s.Tank.(LogTank)
+	if !s.Logs || !ok {
+		writeErr(w, http.StatusNotFound, "logs are turned off; set TIDEPOOL_LOGS=true to show them")
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	tail := 50
+	if v := r.URL.Query().Get("tail"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 && n <= 500 {
+			tail = n
+		}
+	}
+	select {
+	case s.logSlots <- struct{}{}:
+		defer func() { <-s.logSlots }()
+	default:
+		writeErr(w, http.StatusTooManyRequests, "too many log viewers open; close one and try again")
+		return
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	lines, errs, err := lt.Logs(ctx, r.PathValue("key"), tail)
+	if errors.Is(err, engine.ErrNoFish) {
+		writeErr(w, http.StatusNotFound, "no such creature")
+		return
+	} else if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	send := func(event string, v any) bool {
+		b, _ := json.Marshal(v)
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b); err != nil {
+			return false
+		}
+		return true
+	}
+	ping := time.NewTicker(20 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				if err := <-errs; err != nil && ctx.Err() == nil {
+					send("failed", map[string]string{"error": err.Error()})
+				} else {
+					send("end", map[string]string{})
+				}
+				flusher.Flush()
+				return
+			}
+			if !send("line", l) {
+				return
+			}
+			// flush once the burst of buffered lines has been written
+			if len(lines) == 0 {
+				flusher.Flush()
+			}
+		case <-ping.C:
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // MaxNickname is the longest nickname accepted, in characters.

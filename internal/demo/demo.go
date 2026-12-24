@@ -406,3 +406,88 @@ func (s *Source) Events(ctx context.Context) (<-chan docker.Event, <-chan error)
 	}()
 	return out, errs
 }
+
+var demoLogLines = []string{
+	"GET /api/v1/status 200 3ms",
+	"health check passed",
+	"scheduled job finished in %dms",
+	"cache hit ratio %d%%",
+	"worker %d picked up a task",
+	"refreshing library: %d items scanned",
+	"connection from 172.18.0.%d accepted",
+	"WARN slow request: %dms",
+}
+
+// Logs implements docker.LogSource with made-up but plausible output: a
+// backlog of `tail` lines, then a new line every few seconds while following.
+func (s *Source) Logs(ctx context.Context, id string, tail int, follow bool) (<-chan docker.LogLine, <-chan error) {
+	lines := make(chan docker.LogLine, 16)
+	errs := make(chan error, 1)
+	s.mu.Lock()
+	b := s.find(id)
+	name, running := "", false
+	if b != nil {
+		name, running = b.c.Name(), b.c.State == "running"
+	}
+	s.mu.Unlock()
+	h := fnv.New64a()
+	h.Write([]byte(id))
+	rng := rand.New(rand.NewPCG(h.Sum64(), 7))
+	line := func(t time.Time) docker.LogLine {
+		f := demoLogLines[rng.IntN(len(demoLogLines))]
+		text := f
+		if n := countVerbs(f); n > 0 {
+			text = fmt.Sprintf(f, rng.IntN(240)+2)
+		}
+		stream := "stdout"
+		if text[:4] == "WARN" {
+			stream = "stderr"
+		}
+		return docker.LogLine{Time: t, Stream: stream, Text: name + ": " + text}
+	}
+	go func() {
+		defer close(lines)
+		if b == nil {
+			errs <- fmt.Errorf("no such container: %s", id)
+			return
+		}
+		now := time.Now()
+		for i := tail; i > 0; i-- {
+			select {
+			case lines <- line(now.Add(-time.Duration(i) * 7 * time.Second)):
+			case <-ctx.Done():
+				errs <- ctx.Err()
+				return
+			}
+		}
+		if !follow || !running {
+			errs <- nil
+			return
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				errs <- ctx.Err()
+				return
+			case <-time.After(time.Duration(1500+rng.IntN(4000)) * time.Millisecond):
+				select {
+				case lines <- line(time.Now()):
+				case <-ctx.Done():
+					errs <- ctx.Err()
+					return
+				}
+			}
+		}
+	}()
+	return lines, errs
+}
+
+func countVerbs(f string) int {
+	n := 0
+	for i := 0; i < len(f)-1; i++ {
+		if f[i] == '%' && f[i+1] == 'd' {
+			n++
+		}
+	}
+	return n
+}

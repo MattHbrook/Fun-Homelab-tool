@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -245,5 +246,51 @@ func TestEngineDockerDown(t *testing.T) {
 func TestPluralize(t *testing.T) {
 	if pluralize(1, "fish", "fishes") != "1 fish" || pluralize(12, "fish", "fishes") != "12 fishes" || itoa(-7) != "-7" || itoa(0) != "0" {
 		t.Error("pluralize/itoa")
+	}
+}
+
+// logFake is a source that can also tail logs.
+type logFake struct {
+	*fake
+	gotID string
+}
+
+func (l *logFake) Logs(_ context.Context, id string, tail int, follow bool) (<-chan docker.LogLine, <-chan error) {
+	l.gotID = id
+	ch := make(chan docker.LogLine, 1)
+	errs := make(chan error, 1)
+	ch <- docker.LogLine{Text: "hi"}
+	close(ch)
+	errs <- nil
+	return ch, errs
+}
+
+func TestEngineLogs(t *testing.T) {
+	f := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}}
+	f.set(ctr("id-a", "a", "running", "Up"), ctr("id-secret", "secret", "running", "Up"))
+	ctx := context.Background()
+
+	// A source without log support says so.
+	e, _ := newEngine(t, filepath.Join(t.TempDir(), "t.db"), f, Config{ShowStopped: true})
+	e.refresh(ctx, nil)
+	if _, _, err := e.Logs(ctx, "a", 10); !errors.Is(err, ErrLogsUnsupported) {
+		t.Fatalf("err = %v", err)
+	}
+
+	lf := &logFake{fake: f}
+	e2, _ := newEngine(t, filepath.Join(t.TempDir(), "t2.db"), lf, Config{ShowStopped: true, Hide: []string{"sec*"}})
+	e2.refresh(ctx, nil)
+	lines, errs, err := e2.Logs(ctx, "a", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := <-lines; l.Text != "hi" || <-errs != nil || lf.gotID != "id-a" {
+		t.Fatalf("got %+v, id %q", l, lf.gotID)
+	}
+	// Hidden and unknown creatures can't be read.
+	for _, key := range []string{"secret", "nobody"} {
+		if _, _, err := e2.Logs(ctx, key, 10); !errors.Is(err, ErrNoFish) {
+			t.Errorf("%s: err = %v", key, err)
+		}
 	}
 }

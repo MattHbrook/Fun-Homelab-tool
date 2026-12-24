@@ -75,6 +75,9 @@ the sand). The water turned murky because the tank's mood dropped.
   for fun. Nothing happens to your containers.)
 - **Kiosk mode** for a wall tablet: `http://nas:8765/?kiosk` hides the buttons,
   shows a clock, and fades the chrome after a few seconds.
+- **Log tail** (off by default, `TIDEPOOL_LOGS=true`): a Logs section on each
+  card that streams the container's recent and new output while it's expanded,
+  stderr in red, escape codes stripped.
 - **Sound** (off by default, speaker button or `S`): soft underwater ambience
   generated in the browser, a bubble when something hatches or comes back, a low
   tone when something dies, a plop when you feed. Kiosk mode stays silent unless
@@ -217,6 +220,7 @@ Compose passes them to the container.
 | `TIDEPOOL_NOTIFY_EVENTS` | `sick,died,overate,frantic` | Journal kinds to send, or `all`. |
 | `TIDEPOOL_NOTIFY_COOLDOWN` | `15m` | Minimum gap between repeats for the same creature and kind. |
 | `TIDEPOOL_BASE_URL` | *(none)* | Public URL, used for click-through links in notifications. |
+| `TIDEPOOL_LOGS` | `false` | Show a live log tail (last 80 lines, then new ones) on creature cards. Read the security note first. |
 | `TIDEPOOL_SEASONS` | `true` | Seasonal scenery: snow and a tree in December, fireworks at New Year, a pumpkin in late October, heart bubbles in mid-February. Follows the viewer's clock; preview with `?season=winter`. |
 | `TIDEPOOL_DEMO` | `false` | Simulated homelab, no Docker needed. Uses a separate database file. |
 | `TIDEPOOL_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
@@ -360,6 +364,7 @@ All JSON. Paths are relative, so it also works behind a reverse proxy sub-path.
 | `GET /api/stream` | Server-Sent Events: `tank` (snapshot), `journal` (new entries), `ping` (every 20 s). |
 | `GET /api/journal?key=&severity=&before=&limit=` | Journal, newest first; `before` is an entry id for paging. |
 | `GET /api/fish/{name}?hours=24` | One creature plus up to 160 history points and its last 30 journal entries. |
+| `GET /api/fish/{name}/logs?tail=50` | Server-Sent Events: `line` (`{t, s, text}`), then `end` or `failed`. Only with `TIDEPOOL_LOGS=true`; at most 8 open at once. |
 | `PUT /api/fish/{name}/nickname` | Body `{"nickname":"..."}` (`application/json`, max 40 chars; empty resets). |
 | `GET /api/ha` | Home Assistant summary (above). |
 | `GET /api/about` | Version, non-secret settings, species list. |
@@ -371,6 +376,15 @@ All JSON. Paths are relative, so it also works behind a reverse proxy sub-path.
   `/containers`, `/events`, `/info`, `/_ping` and `/version`. Verified in testing:
   `/images`, `/volumes`, `/networks`, `/secrets` and any `POST` (e.g. restart) get
   **403**.
+- `GET /containers` is one switch in the proxy, so it also covers reading a
+  container's logs and downloading files from it (`/archive`, `/export`). Tidepool
+  itself only ever lists, inspects, samples stats and (with `TIDEPOOL_LOGS=true`)
+  reads logs, but anything on the proxy's private network could read more. That
+  network holds only the proxy and Tidepool.
+- **Logs are off by default.** Container output often contains tokens, emails or
+  internal URLs, so `TIDEPOOL_LOGS=true` shows it to anyone who can open the UI.
+  Turn on basic auth or Cloudflare Access first if the UI is reachable from
+  outside your LAN. Hidden containers (`TIDEPOOL_HIDE`) can't be read.
 - The proxy sits on an `internal: true` network: no route in from the LAN and no
   route out to the internet. Only the UI port is published.
 - The Tidepool container runs as uid 65532 on a distroless image with a read-only
