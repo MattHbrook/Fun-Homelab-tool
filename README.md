@@ -218,6 +218,7 @@ Compose passes them to the container.
 | `TIDEPOOL_HA_URL` | *(off)* | Home Assistant base URL, e.g. `http://192.168.1.120:8123`. Turns on the music-reactive tank. |
 | `TIDEPOOL_HA_TOKEN` | *(none)* | Long-lived access token. Required with `TIDEPOOL_HA_URL`. Secret: keep it in `.env`. |
 | `TIDEPOOL_HA_PLAYERS` | *(all)* | `media_player` ids or globs to follow, comma separated. |
+| `TIDEPOOL_HA_DECOR` | *(none)* | Entity ids or globs to show as reef scenery (lights, doors, locks, people, a temperature sensor...). |
 | `TIDEPOOL_HA_POLL` | `5s` | How often to read the players (minimum 1s). |
 | `TIDEPOOL_NOTIFY_URL` | *(off)* | Webhook to POST notable events to. |
 | `TIDEPOOL_NOTIFY_FORMAT` | `json` | `json` (Home Assistant / generic) or `ntfy`. |
@@ -321,6 +322,24 @@ Notes:
 - With `TIDEPOOL_HA_PLAYERS` naming exact ids, each poll reads only those entities;
   with globs or no list, it reads all states once per poll (`TIDEPOOL_HA_POLL`).
 - Demo mode plays pretend tracks so you can see it without Home Assistant.
+
+**Your home as reef scenery.** With the same URL and token, list entities in
+`TIDEPOOL_HA_DECOR` and they appear on the sand, updating within a poll:
+
+| Entity | On the reef |
+|---|---|
+| `light.*` | an anemone that glows in the light's colour when on and curls up when off |
+| door / window / garage `binary_sensor`, `cover.*`, `lock.*` | a clam, open or shut (with a pearl) |
+| `person.*`, `device_tracker.*` | a hermit crab when home, an empty shell when away |
+| a temperature `sensor` | a tube coral coloured by temperature; the water tints cool or warm |
+| anything else | a piece of sea glass that glows when on |
+
+```bash
+TIDEPOOL_HA_DECOR=person.*,light.kitchen,light.office_strip,binary_sensor.front_door,lock.back_door,sensor.living_room_temperature
+```
+
+Hover or tap a piece to see its name and state. Order follows your list; at most 24
+pieces, so the floor stays readable. Demo mode shows a few pretend ones.
 
 **Tank mood as a sensor**: `GET /api/ha` returns a flat object designed for a REST
 sensor:

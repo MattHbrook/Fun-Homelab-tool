@@ -152,8 +152,13 @@ func run() error {
 		}
 		log.Info("home assistant: following media players", "url", cfg.HAURL, "players", players)
 		go ha.WatchMusic(ctx, hc, cfg.HAPlayers, cfg.HAPoll, log, eng.SetMusic)
+		if len(cfg.HADecor) > 0 {
+			log.Info("home assistant: showing entities as decor", "entities", strings.Join(cfg.HADecor, ","))
+			go ha.WatchDecor(ctx, hc, cfg.HADecor, cfg.HAPoll, log, eng.SetDecor)
+		}
 	case cfg.Demo:
 		go demo.Music(ctx, eng.SetMusic)
+		go demo.Decor(ctx, eng.SetDecor)
 	}
 
 	srv := &server.Server{

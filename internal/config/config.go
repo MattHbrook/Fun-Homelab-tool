@@ -37,6 +37,7 @@ type Config struct {
 	HAURL            string        // Home Assistant base URL
 	HAToken          string        // long-lived access token (secret)
 	HAPlayers        []string      // media_player ids or globs to follow; empty = all
+	HADecor          []string      // entity ids or globs to show as reef scenery
 	HAPoll           time.Duration // how often to read Home Assistant
 }
 
@@ -134,6 +135,7 @@ func Load(get Getenv) (Config, error) {
 		HAURL:            strings.TrimRight(str("TIDEPOOL_HA_URL", ""), "/"),
 		HAToken:          str("TIDEPOOL_HA_TOKEN", ""),
 		HAPlayers:        list("TIDEPOOL_HA_PLAYERS", ""),
+		HADecor:          list("TIDEPOOL_HA_DECOR", ""),
 		HAPoll:           dur("TIDEPOOL_HA_POLL", 5*time.Second),
 	}
 	if c.NotifyFormat != "json" && c.NotifyFormat != "ntfy" {
@@ -144,6 +146,9 @@ func Load(get Getenv) (Config, error) {
 	}
 	if (c.HAURL == "") != (c.HAToken == "") {
 		errs = append(errs, "TIDEPOOL_HA_URL and TIDEPOOL_HA_TOKEN must be set together")
+	}
+	if len(c.HADecor) > 0 && c.HAURL == "" && !c.Demo {
+		errs = append(errs, "TIDEPOOL_HA_DECOR needs TIDEPOOL_HA_URL and TIDEPOOL_HA_TOKEN")
 	}
 	if c.HAPoll < time.Second {
 		errs = append(errs, "TIDEPOOL_HA_POLL: must be at least 1s")

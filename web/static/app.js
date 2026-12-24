@@ -108,6 +108,7 @@ const tank = new Tank($('#tank'), {
   onSelect: key => openCard(key),
   onHover: () => {},
   onFeed: () => sound.plop(),
+  onDecor: d => toast({ title: d.name, detail: `${d.state} · ${d.entity}`, severity: d.active ? 'good' : 'info', kind: 'decor' }),
 });
 tank.setLabels(state.labels);
 tank.setTheme(state.theme);
@@ -150,6 +151,7 @@ function applySnapshot(snap) {
   tank.setFish(snap.fish);
   tank.setMood(snap.mood);
   tank.setMusic(snap.music || null);
+  tank.setDecor(snap.decor || []);
   renderNowPlaying(snap.music);
   tank.setNet(snap.fish.reduce((a, f) => a + (f.netRx || 0) + (f.netTx || 0), 0));
 

@@ -525,3 +525,48 @@ func sleep(ctx context.Context, d time.Duration) bool {
 		return true
 	}
 }
+
+// Decor pretends a few Home Assistant entities live on the reef: lights that
+// switch, a door that opens now and then, people coming and going.
+func Decor(ctx context.Context, set func([]ha.Decor)) {
+	items := []ha.Decor{
+		{Entity: "light.kitchen", Name: "Kitchen lights", Kind: ha.DecorAnemone, Color: []int{255, 170, 90}},
+		{Entity: "light.office_strip", Name: "Office strip", Kind: ha.DecorAnemone, Color: []int{120, 90, 255}},
+		{Entity: "binary_sensor.front_door", Name: "Front door", Kind: ha.DecorClam},
+		{Entity: "lock.back_door", Name: "Back door lock", Kind: ha.DecorClam},
+		{Entity: "person.alex", Name: "Alex", Kind: ha.DecorHermit},
+		{Entity: "person.sam", Name: "Sam", Kind: ha.DecorHermit},
+		{Entity: "sensor.living_room_temperature", Name: "Living room", Kind: ha.DecorWater},
+		{Entity: "switch.aquarium_pump", Name: "Aquarium pump", Kind: ha.DecorGlass},
+	}
+	for i := 0; ; i++ {
+		out := make([]ha.Decor, len(items))
+		for j, d := range items {
+			on := (i/(j+2))%2 == 0
+			d.Active = on
+			switch d.Kind {
+			case ha.DecorAnemone:
+				d.State = map[bool]string{true: "on", false: "off"}[on]
+			case ha.DecorClam:
+				if d.Entity == "lock.back_door" {
+					d.State = map[bool]string{true: "unlocked", false: "locked"}[on]
+				} else {
+					d.State = map[bool]string{true: "open", false: "closed"}[on]
+				}
+			case ha.DecorHermit:
+				d.State = map[bool]string{true: "home", false: "away"}[on]
+			case ha.DecorWater:
+				d.Value = 19 + float64(i%6)
+				d.Active = true
+				d.State = fmt.Sprintf("%.1f °C", d.Value)
+			default:
+				d.State = map[bool]string{true: "on", false: "off"}[on]
+			}
+			out[j] = d
+		}
+		set(out)
+		if !sleep(ctx, 20*time.Second) {
+			return
+		}
+	}
+}

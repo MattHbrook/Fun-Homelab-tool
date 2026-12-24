@@ -65,6 +65,7 @@ type Snapshot struct {
 	CPUTotal  float64     `json:"cpuTotal"`        // sum of all creatures' CPU%
 	MemTotal  uint64      `json:"memTotal"`        // sum of working sets
 	Music     *ha.Track   `json:"music,omitempty"` // what's playing, if Home Assistant is set up
+	Decor     []ha.Decor  `json:"decor,omitempty"` // Home Assistant entities shown as scenery
 }
 
 // Update is pushed to subscribers.
@@ -111,6 +112,7 @@ type Engine struct {
 	filled     bool
 	lastSample time.Time
 	music      *ha.Track
+	decor      []ha.Decor
 
 	refreshMu sync.Mutex // serialises refresh passes
 
@@ -621,7 +623,7 @@ func (e *Engine) rebuildLocked(now time.Time) {
 		TankName: e.cfg.TankName, Host: e.host, Mood: tank.MoodOf(fish, bad, warn),
 		Counts: counts, Fish: fish, UpdatedAt: now, Connected: e.connected, Error: e.lastErr,
 		Demo: e.cfg.Demo, CPUTotal: float64(int(cpu*10)) / 10, MemTotal: mem,
-		Music: e.music,
+		Music: e.music, Decor: e.decor,
 	}
 }
 
@@ -758,6 +760,17 @@ func (e *Engine) SetMusic(t *ha.Track) {
 	e.mu.Lock()
 	e.music = t
 	e.snap.Music = t
+	snap := e.snap
+	snap.Fish = append([]tank.Fish(nil), e.snap.Fish...)
+	e.mu.Unlock()
+	e.publish(Update{Snapshot: &snap})
+}
+
+// SetDecor replaces the Home Assistant scenery and pushes a snapshot.
+func (e *Engine) SetDecor(d []ha.Decor) {
+	e.mu.Lock()
+	e.decor = d
+	e.snap.Decor = d
 	snap := e.snap
 	snap.Fish = append([]tank.Fish(nil), e.snap.Fish...)
 	e.mu.Unlock()

@@ -1,6 +1,7 @@
 // tank.js — the living aquarium scene.
 import { drawCreature, RADIUS, palette } from './creatures.js';
 import { Seasonal } from './seasons.js';
+import { Decor } from './decor.js';
 
 const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -31,6 +32,7 @@ export class Tank {
     this.onSelect = opts.onSelect || (() => {});
     this.onHover = opts.onHover || (() => {});
     this.onFeed = opts.onFeed || (() => {});
+    this.onDecor = opts.onDecor || (() => {});
     this.entities = new Map();
     this.bubbles = [];
     this.motes = [];
@@ -51,6 +53,7 @@ export class Tank {
     this.bgKey = '';
     this.running = false;
     this.seasonal = new Seasonal(this);
+    this.decor = new Decor(this);
     this.music = null;      // {title, artist, player, bpm} while something plays
     this.musicLevel = 0;    // eases 0..1 so the dance fades in and out
     this.bpm = 100;
@@ -170,6 +173,7 @@ export class Tank {
   setLabels(on) { this.labels = on; }
   setTheme(t) { this.theme = t; this.bgKey = ''; }
   setSeason(name) { this.seasonal.set(name); }
+  setDecor(list) { this.decor.set(list); }
   setMusic(m) {
     this.music = m && m.bpm ? m : null;
     if (this.music) this.bpm = this.music.bpm;
@@ -232,9 +236,11 @@ export class Tank {
     const p = this.pos(ev);
     const e = this.hit(p.x, p.y);
     const k = e ? e.key : null;
+    const d = e ? null : this.decor.hit(p.x, p.y);
+    this.decor.hovered = d ? d.entity : null;
+    this.canvas.style.cursor = k || d ? 'pointer' : 'crosshair';
     if (k !== this.hovered) {
       this.hovered = k;
-      this.canvas.style.cursor = k ? 'pointer' : 'crosshair';
       this.onHover(k);
     }
   }
@@ -245,6 +251,10 @@ export class Tank {
     if (e) {
       e.wiggle = 1;
       this.onSelect(e.key);
+    } else if (this.decor.hit(p.x, p.y)) {
+      const d = this.decor.hit(p.x, p.y);
+      this.decor.hovered = d.entity;
+      this.onDecor(d);
     } else if (p.y < this.floorY) {
       this.dropFood(p.x, p.y);
       this.onFeed(p.x, p.y);
@@ -274,6 +284,7 @@ export class Tank {
 
   update(dt) {
     this.seasonal.update(dt);
+    this.decor.update(dt);
     this.musicLevel += ((this.music ? 1 : 0) - this.musicLevel) * Math.min(1, dt * 0.8);
     if (this.musicLevel < 0.002) this.musicLevel = 0;
     const { W, H, floorY } = this;
@@ -635,6 +646,7 @@ export class Tank {
     this.drawRays(ctx);
     this.drawPlants(ctx, false);
     this.seasonal.drawBack(ctx);
+    this.decor.draw(ctx);
 
     // marine snow
     const murk = clamp((100 - (this.mood.score ?? 100)) / 100, 0, 1);
@@ -666,6 +678,8 @@ export class Tank {
     this.labelBoxes = [];
     const rank = e => (e.key === this.selected ? 3 : e.key === this.hovered ? 2 : 0) + e.u / 100;
     for (const e of [...ents].sort((a, b) => rank(b) - rank(a))) this.drawLabel(ctx, e, hl);
+    this.decor.drawLabel(ctx);
+    this.decor.drawTint(ctx);
 
     // murk overlay
     if (murk > 0.05) {
