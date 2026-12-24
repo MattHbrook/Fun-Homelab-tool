@@ -22,7 +22,8 @@ services:
     container_name: tidepool
     restart: unless-stopped
     depends_on:
-      - socket-proxy
+      socket-proxy:
+        condition: service_healthy
     ports:
       - "${TIDEPOOL_PORT:-8765}:8765"
     env_file:
@@ -64,6 +65,13 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
       - backend
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2375/_ping"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
     security_opt:
       - no-new-privileges:true
     mem_limit: 64m
