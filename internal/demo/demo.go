@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/docker"
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/ha"
 )
 
 type box struct {
@@ -490,4 +491,37 @@ func countVerbs(f string) int {
 		}
 	}
 	return n
+}
+
+// Music pretends a speaker is playing: a few minutes of each track, with a
+// short quiet spell between them, so the demo tank shows the music feature.
+func Music(ctx context.Context, set func(*ha.Track)) {
+	tracks := []ha.Track{
+		{Title: "Tidal Drift", Artist: "The Kelp Collective", Album: "Low Tide"},
+		{Title: "Bioluminescence", Artist: "Coral Static", Album: "Night Dive"},
+		{Title: "Bubble Logic", Artist: "Anemone & Friends"},
+		{Title: "Undertow Waltz", Artist: "Saltwater Strings", Album: "Fathoms"},
+	}
+	for i := 0; ; i++ {
+		t := tracks[i%len(tracks)]
+		t.Entity, t.Player = "media_player.demo_kitchen", "Kitchen speaker"
+		t.BPM = ha.GuessBPM(t.Title, t.Artist)
+		set(&t)
+		if !sleep(ctx, 3*time.Minute) {
+			return
+		}
+		set(nil)
+		if !sleep(ctx, 40*time.Second) {
+			return
+		}
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
 }

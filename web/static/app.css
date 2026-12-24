@@ -424,3 +424,31 @@ body.idle #tank { cursor: none; }
 }
 .logview time { color: var(--muted); }
 .logview .err { color: #fca5a5; }
+
+/* ---------- now playing ---------- */
+.now-playing {
+  position: fixed;
+  right: 12px;
+  bottom: calc(12px + var(--safe-bottom));
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 14px 8px 10px;
+  border-radius: 14px;
+  font-size: 12.5px;
+  z-index: 5;
+  max-width: min(360px, calc(100vw - 24px));
+}
+.now-playing[hidden] { display: none; }
+.np-note {
+  display: grid; place-items: center; width: 26px; height: 26px; flex: none;
+  border-radius: 50%; background: rgba(94, 234, 212, 0.16); color: #5eead4; font-size: 15px;
+  animation: np-beat var(--beat, .6s) ease-out infinite;
+}
+.np-text { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; }
+.np-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.np-text span { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np-text small { flex-basis: 100%; color: var(--muted); font-size: 11px; }
+@keyframes np-beat { 0% { transform: scale(1.18); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .np-note { animation: none; } }
+@media (max-width: 720px) {
+  .now-playing { bottom: calc(64px + var(--safe-bottom)); left: 12px; right: auto; }
+}

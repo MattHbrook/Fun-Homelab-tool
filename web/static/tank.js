@@ -51,6 +51,9 @@ export class Tank {
     this.bgKey = '';
     this.running = false;
     this.seasonal = new Seasonal(this);
+    this.music = null;      // {title, artist, player, bpm} while something plays
+    this.musicLevel = 0;    // eases 0..1 so the dance fades in and out
+    this.bpm = 100;
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -167,6 +170,16 @@ export class Tank {
   setLabels(on) { this.labels = on; }
   setTheme(t) { this.theme = t; this.bgKey = ''; }
   setSeason(name) { this.seasonal.set(name); }
+  setMusic(m) {
+    this.music = m && m.bpm ? m : null;
+    if (this.music) this.bpm = this.music.bpm;
+  }
+  // Beats elapsed and a kick that peaks on each beat and decays.
+  beat() {
+    const beats = this.t * this.bpm / 60;
+    const frac = beats - Math.floor(beats);
+    return { beats, pulse: Math.exp(-frac * 5) };
+  }
   setHighlight(keys) { this.highlight = keys && keys.size ? keys : null; }
   select(key) { this.selected = key; }
 
@@ -261,6 +274,8 @@ export class Tank {
 
   update(dt) {
     this.seasonal.update(dt);
+    this.musicLevel += ((this.music ? 1 : 0) - this.musicLevel) * Math.min(1, dt * 0.8);
+    if (this.musicLevel < 0.002) this.musicLevel = 0;
     const { W, H, floorY } = this;
     const ents = [...this.entities.values()];
     const swimmers = ents.filter(e => e.data && !e.leaving);
@@ -544,7 +559,10 @@ export class Tank {
 
   drawRays(ctx) {
     const light = this.light;
-    if (light < 0.08) return;
+    const ml = this.reduced ? 0 : this.musicLevel;
+    if (light < 0.08 && ml < 0.05) return;
+    const { beats, pulse } = this.beat();
+    const disco = ml * (1 - light); // after dark, music lights the water in colour
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const n = 6;
@@ -553,9 +571,11 @@ export class Tank {
       const x = (i + 0.5) * (this.W / n) + sway;
       const w = 40 + (i % 3) * 30;
       const g = ctx.createLinearGradient(0, 0, 0, this.H * 0.85);
-      const a = 0.05 * light * (0.6 + 0.4 * Math.sin(this.t * 0.4 + i));
-      g.addColorStop(0, `rgba(255,255,230,${a})`);
-      g.addColorStop(1, 'rgba(255,255,230,0)');
+      const a = 0.05 * light * (0.6 + 0.4 * Math.sin(this.t * 0.4 + i)) * (1 + pulse * 0.8 * ml)
+        + 0.1 * disco * (0.35 + 0.65 * pulse);
+      const col = disco > 0.2 ? `hsla(${(beats * 8 + i * 55) % 360},85%,70%,` : 'rgba(255,255,230,';
+      g.addColorStop(0, col + a + ')');
+      g.addColorStop(1, col + '0)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.moveTo(x - w * 0.3, 0);
@@ -584,7 +604,8 @@ export class Tank {
         const segs = 8;
         for (let s = 1; s <= segs; s++) {
           const k = s / segs;
-          const sway = Math.sin(this.t * 0.9 + p.phase + b + k * 2.2) * 14 * k * (this.reduced ? 0.3 : 1);
+          const sway = Math.sin(this.t * 0.9 + p.phase + b + k * 2.2) * 14 * k * (this.reduced ? 0.3 : 1)
+            + (this.reduced ? 0 : Math.sin(this.beat().beats * Math.PI + p.phase) * 10 * k * this.musicLevel);
           ctx.lineTo(bx + sway, this.floorY + 6 - h * k);
           if (p.kelp) ctx.lineWidth = p.w * (1 - k * 0.6);
         }
@@ -593,7 +614,8 @@ export class Tank {
           ctx.fillStyle = `hsla(${p.hue + 10},50%,${l + 8}%,0.7)`;
           for (let s = 2; s <= 7; s += 2) {
             const k = s / segs;
-            const sway = Math.sin(this.t * 0.9 + p.phase + k * 2.2) * 14 * k;
+            const sway = Math.sin(this.t * 0.9 + p.phase + k * 2.2) * 14 * k * (this.reduced ? 0.3 : 1)
+              + (this.reduced ? 0 : Math.sin(this.beat().beats * Math.PI + p.phase) * 10 * k * this.musicLevel);
             ctx.beginPath();
             ctx.ellipse(bx + sway + 6, this.floorY - h * k, 7, 3, 0.5, 0, TAU);
             ctx.fill();
@@ -663,7 +685,11 @@ export class Tank {
     const u = e.u;
     const cond = f.condition;
     ctx.save();
-    ctx.translate(e.x, e.y);
+    let bob = 0;
+    if (this.musicLevel > 0 && !this.reduced && (cond === 'thriving' || cond === 'busy' || cond === 'hatching')) {
+      bob = Math.sin(this.beat().beats * Math.PI + e.phase) * u * 0.22 * this.musicLevel;
+    }
+    ctx.translate(e.x, e.y + bob);
     let alpha = e.alpha;
     if (hl && !hl.has(e.key)) alpha *= 0.22;
     if (cond === 'ghost') alpha *= 0.75 + 0.25 * Math.sin(this.t * 1.5 + e.phase);

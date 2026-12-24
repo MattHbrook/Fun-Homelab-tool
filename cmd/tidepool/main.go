@@ -23,6 +23,7 @@ import (
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/demo"
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/docker"
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/engine"
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/ha"
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/notify"
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/server"
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/store"
@@ -139,6 +140,22 @@ func run() error {
 		TankName: cfg.TankName, Demo: cfg.Demo,
 	}, log, onEntry)
 
+	switch {
+	case cfg.HAURL != "":
+		hc, err := ha.New(cfg.HAURL, cfg.HAToken)
+		if err != nil {
+			return err
+		}
+		players := "all"
+		if len(cfg.HAPlayers) > 0 {
+			players = strings.Join(cfg.HAPlayers, ",")
+		}
+		log.Info("home assistant: following media players", "url", cfg.HAURL, "players", players)
+		go ha.WatchMusic(ctx, hc, cfg.HAPlayers, cfg.HAPoll, log, eng.SetMusic)
+	case cfg.Demo:
+		go demo.Music(ctx, eng.SetMusic)
+	}
+
 	srv := &server.Server{
 		Tank: eng, Store: st, Static: web.Static(), User: cfg.BasicAuthUser, Pass: cfg.BasicAuthPass,
 		Log: log, Version: version, Logs: cfg.Logs,
@@ -146,7 +163,7 @@ func run() error {
 			"tankName": cfg.TankName, "demo": cfg.Demo, "pollInterval": cfg.PollInterval.String(),
 			"statsInterval": cfg.StatsInterval.String(), "showStopped": cfg.ShowStopped,
 			"hide": cfg.Hide, "notifications": n != nil, "auth": cfg.BasicAuthUser != "",
-			"historyRetention": cfg.SampleRetention.String(), "seasons": cfg.Seasons, "logs": cfg.Logs,
+			"historyRetention": cfg.SampleRetention.String(), "seasons": cfg.Seasons, "logs": cfg.Logs, "music": cfg.HAURL != "" || cfg.Demo,
 		},
 	}
 	httpSrv := &http.Server{

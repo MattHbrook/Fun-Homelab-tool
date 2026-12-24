@@ -31,9 +31,13 @@ type Config struct {
 	NotifyCooldown   time.Duration
 	TZ               string
 	LogLevel         string
-	BaseURL          string // public URL, used in notification links
-	Seasons          bool   // seasonal decorations in the UI
-	Logs             bool   // show container logs on creature cards
+	BaseURL          string        // public URL, used in notification links
+	Seasons          bool          // seasonal decorations in the UI
+	Logs             bool          // show container logs on creature cards
+	HAURL            string        // Home Assistant base URL
+	HAToken          string        // long-lived access token (secret)
+	HAPlayers        []string      // media_player ids or globs to follow; empty = all
+	HAPoll           time.Duration // how often to read Home Assistant
 }
 
 // Getenv abstracts os.Getenv for tests.
@@ -127,12 +131,22 @@ func Load(get Getenv) (Config, error) {
 		BaseURL:          strings.TrimRight(str("TIDEPOOL_BASE_URL", ""), "/"),
 		Seasons:          boolean("TIDEPOOL_SEASONS", true),
 		Logs:             boolean("TIDEPOOL_LOGS", false),
+		HAURL:            strings.TrimRight(str("TIDEPOOL_HA_URL", ""), "/"),
+		HAToken:          str("TIDEPOOL_HA_TOKEN", ""),
+		HAPlayers:        list("TIDEPOOL_HA_PLAYERS", ""),
+		HAPoll:           dur("TIDEPOOL_HA_POLL", 5*time.Second),
 	}
 	if c.NotifyFormat != "json" && c.NotifyFormat != "ntfy" {
 		errs = append(errs, fmt.Sprintf("TIDEPOOL_NOTIFY_FORMAT: must be json or ntfy, got %q", c.NotifyFormat))
 	}
 	if (c.BasicAuthUser == "") != (c.BasicAuthPass == "") {
 		errs = append(errs, "TIDEPOOL_AUTH_USER and TIDEPOOL_AUTH_PASSWORD must be set together")
+	}
+	if (c.HAURL == "") != (c.HAToken == "") {
+		errs = append(errs, "TIDEPOOL_HA_URL and TIDEPOOL_HA_TOKEN must be set together")
+	}
+	if c.HAPoll < time.Second {
+		errs = append(errs, "TIDEPOOL_HA_POLL: must be at least 1s")
 	}
 	if c.StatsInterval < 2*time.Second {
 		errs = append(errs, "TIDEPOOL_STATS_INTERVAL: must be at least 2s")

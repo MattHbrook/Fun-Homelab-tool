@@ -59,13 +59,28 @@ func TestErrors(t *testing.T) {
 		"TIDEPOOL_AUTH_USER":         "me",
 		"TIDEPOOL_STATS_CONCURRENCY": "-1",
 		"TIDEPOOL_STATS_INTERVAL":    "1s",
+		"TIDEPOOL_HA_URL":            "http://ha:8123",
+		"TIDEPOOL_HA_POLL":           "500ms",
 	}))
 	if err == nil {
 		t.Fatal("expected errors")
 	}
-	for _, want := range []string{"TIDEPOOL_POLL_INTERVAL", "TIDEPOOL_DEMO", "pigeon", "set together", "CONCURRENCY", "at least 2s"} {
+	for _, want := range []string{"TIDEPOOL_POLL_INTERVAL", "TIDEPOOL_DEMO", "pigeon", "set together", "CONCURRENCY", "at least 2s", "TIDEPOOL_HA_TOKEN", "TIDEPOOL_HA_POLL"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error should mention %q: %v", want, err)
 		}
+	}
+}
+
+func TestHomeAssistant(t *testing.T) {
+	c, err := Load(env(map[string]string{
+		"TIDEPOOL_HA_URL": "http://ha:8123/", "TIDEPOOL_HA_TOKEN": "t",
+		"TIDEPOOL_HA_PLAYERS": "media_player.office, media_player.*_speaker",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.HAURL != "http://ha:8123" || len(c.HAPlayers) != 2 || c.HAPlayers[1] != "media_player.*_speaker" || c.HAPoll != 5*time.Second {
+		t.Fatalf("%+v", c)
 	}
 }

@@ -113,6 +113,18 @@ tank.setLabels(state.labels);
 tank.setTheme(state.theme);
 tank.start();
 
+// ---------- now playing (Home Assistant media players) ----------
+function renderNowPlaying(m) {
+  const box = $('#now-playing');
+  box.hidden = !m;
+  if (!m) return;
+  $('#np-title').textContent = m.title;
+  $('#np-artist').textContent = m.artist ? ' · ' + m.artist : '';
+  $('#np-player').textContent = m.player || '';
+  box.title = `${m.title}${m.artist ? ' by ' + m.artist : ''}${m.album ? ' (' + m.album + ')' : ''} on ${m.player}`;
+  box.style.setProperty('--beat', (60 / (m.bpm || 100)).toFixed(3) + 's');
+}
+
 // ---------- settings and seasons ----------
 let aboutPromise = null;
 const loadAbout = () => (aboutPromise ||= fetch('api/about').then(r => r.json()).catch(() => ({})));
@@ -137,6 +149,8 @@ function applySnapshot(snap) {
   state.byKey = new Map(snap.fish.map(f => [f.key, f]));
   tank.setFish(snap.fish);
   tank.setMood(snap.mood);
+  tank.setMusic(snap.music || null);
+  renderNowPlaying(snap.music);
   tank.setNet(snap.fish.reduce((a, f) => a + (f.netRx || 0) + (f.netTx || 0), 0));
 
   document.title = `${snap.mood.label} · ${snap.tankName}`;

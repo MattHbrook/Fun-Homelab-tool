@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/docker"
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/ha"
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/store"
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
 )
@@ -292,5 +293,30 @@ func TestEngineLogs(t *testing.T) {
 		if _, _, err := e2.Logs(ctx, key, 10); !errors.Is(err, ErrNoFish) {
 			t.Errorf("%s: err = %v", key, err)
 		}
+	}
+}
+
+func TestEngineMusicSurvivesRefresh(t *testing.T) {
+	f := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}}
+	f.set(ctr("1", "a", "running", "Up"))
+	e, _ := newEngine(t, filepath.Join(t.TempDir(), "t.db"), f, Config{ShowStopped: true})
+	updates, cancel := e.Subscribe()
+	defer cancel()
+	e.SetMusic(&ha.Track{Title: "Song", BPM: 100})
+	select {
+	case u := <-updates:
+		if u.Snapshot == nil || u.Snapshot.Music == nil || u.Snapshot.Music.Title != "Song" {
+			t.Fatalf("update %+v", u)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no update published")
+	}
+	e.refresh(context.Background(), nil)
+	if m := e.Snapshot().Music; m == nil || m.Title != "Song" {
+		t.Fatalf("music lost on refresh: %+v", m)
+	}
+	e.SetMusic(nil)
+	if e.Snapshot().Music != nil {
+		t.Fatal("music should clear")
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/docker"
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/ha"
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/store"
 	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
 )
@@ -61,8 +62,9 @@ type Snapshot struct {
 	Connected bool        `json:"connected"`
 	Error     string      `json:"error,omitempty"`
 	Demo      bool        `json:"demo"`
-	CPUTotal  float64     `json:"cpuTotal"` // sum of all creatures' CPU%
-	MemTotal  uint64      `json:"memTotal"` // sum of working sets
+	CPUTotal  float64     `json:"cpuTotal"`        // sum of all creatures' CPU%
+	MemTotal  uint64      `json:"memTotal"`        // sum of working sets
+	Music     *ha.Track   `json:"music,omitempty"` // what's playing, if Home Assistant is set up
 }
 
 // Update is pushed to subscribers.
@@ -108,6 +110,7 @@ type Engine struct {
 	bootstrap  bool
 	filled     bool
 	lastSample time.Time
+	music      *ha.Track
 
 	refreshMu sync.Mutex // serialises refresh passes
 
@@ -618,6 +621,7 @@ func (e *Engine) rebuildLocked(now time.Time) {
 		TankName: e.cfg.TankName, Host: e.host, Mood: tank.MoodOf(fish, bad, warn),
 		Counts: counts, Fish: fish, UpdatedAt: now, Connected: e.connected, Error: e.lastErr,
 		Demo: e.cfg.Demo, CPUTotal: float64(int(cpu*10)) / 10, MemTotal: mem,
+		Music: e.music,
 	}
 }
 
@@ -747,4 +751,15 @@ func (e *Engine) Logs(ctx context.Context, key string, tail int) (<-chan docker.
 	}
 	lines, errs := ls.Logs(ctx, f.ID, tail, true)
 	return lines, errs, nil
+}
+
+// SetMusic updates what's playing (nil for nothing) and pushes a snapshot.
+func (e *Engine) SetMusic(t *ha.Track) {
+	e.mu.Lock()
+	e.music = t
+	e.snap.Music = t
+	snap := e.snap
+	snap.Fish = append([]tank.Fish(nil), e.snap.Fish...)
+	e.mu.Unlock()
+	e.publish(Update{Snapshot: &snap})
 }

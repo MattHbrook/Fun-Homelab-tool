@@ -215,6 +215,10 @@ Compose passes them to the container.
 | `TIDEPOOL_HISTORY_RETENTION` | `7d` | Per-minute CPU/memory history to keep. Accepts `d`, `h`, `m`. |
 | `TIDEPOOL_JOURNAL_RETENTION` | `90d` | Journal entries to keep. |
 | `TIDEPOOL_AUTH_USER` / `TIDEPOOL_AUTH_PASSWORD` | *(off)* | HTTP basic auth for the UI and API (not `/healthz`). Set both. |
+| `TIDEPOOL_HA_URL` | *(off)* | Home Assistant base URL, e.g. `http://192.168.1.120:8123`. Turns on the music-reactive tank. |
+| `TIDEPOOL_HA_TOKEN` | *(none)* | Long-lived access token. Required with `TIDEPOOL_HA_URL`. Secret: keep it in `.env`. |
+| `TIDEPOOL_HA_PLAYERS` | *(all)* | `media_player` ids or globs to follow, comma separated. |
+| `TIDEPOOL_HA_POLL` | `5s` | How often to read the players (minimum 1s). |
 | `TIDEPOOL_NOTIFY_URL` | *(off)* | Webhook to POST notable events to. |
 | `TIDEPOOL_NOTIFY_FORMAT` | `json` | `json` (Home Assistant / generic) or `ntfy`. |
 | `TIDEPOOL_NOTIFY_EVENTS` | `sick,died,overate,frantic` | Journal kinds to send, or `all`. |
@@ -286,6 +290,37 @@ You can also rename any creature from its card in the UI (stored in Tidepool's d
 an empty name restores the automatic one).
 
 ## Home Assistant
+
+**The tank dances to your music.** Give Tidepool a Home Assistant URL and a
+long-lived access token and it watches your media players (Music Assistant, Sonos,
+Spotify Connect, Google speakers...). While one is playing music, creatures bob
+and plants sway to the beat, the light rays pulse (in colour after dark), and a
+small shell in the corner shows the track, artist and speaker.
+
+1. In Home Assistant: your profile → **Security** → **Long-lived access tokens** →
+   *Create token*. Give it a name like `tidepool`.
+2. In `.env` on the NAS (never in git):
+
+   ```bash
+   TIDEPOOL_HA_URL=http://192.168.1.120:8123
+   TIDEPOOL_HA_TOKEN=<the token>
+   # optional: only these players (ids or globs); default is every media player
+   TIDEPOOL_HA_PLAYERS=media_player.denon_heos,media_player.*_speaker
+   ```
+
+3. `docker compose up -d`.
+
+Notes:
+
+- Tidepool only reads states (`GET /api/states`). The token stays on the server;
+  the browser only sees the title, artist, album and player name.
+- Video (films, TV episodes, apps) is ignored, so a TV doesn't start a dance party.
+  With several players going, the one that started most recently wins.
+- Home Assistant doesn't report a song's tempo, so the beat is a steady guess from
+  the title: the same song always moves the same way.
+- With `TIDEPOOL_HA_PLAYERS` naming exact ids, each poll reads only those entities;
+  with globs or no list, it reads all states once per poll (`TIDEPOOL_HA_POLL`).
+- Demo mode plays pretend tracks so you can see it without Home Assistant.
 
 **Tank mood as a sensor**: `GET /api/ha` returns a flat object designed for a REST
 sensor:
