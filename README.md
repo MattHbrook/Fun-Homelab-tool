@@ -18,6 +18,8 @@ It's a glanceable wall-tablet toy that also works as a health view.
 | ![Real containers: a CPU burner zooming, OOM and crashed ghosts, a sick fish, a napper](docs/screenshots/real-docker-drama.jpg) | ![Day mode with a creature card and the journal](docs/screenshots/day-card-journal.jpg) |
 | **Records & census** | **Phone** |
 | ![Hall of fame and species census](docs/screenshots/records.jpg) | <img src="docs/screenshots/mobile-tank.jpg" width="180"> <img src="docs/screenshots/mobile-card.jpg" width="180"> |
+| **Field guide: shapes within a role** | |
+| ![Field guide showing the body shapes for each role](docs/screenshots/field-guide.jpg) | |
 
 The "real Docker" shot is from the end-to-end test on a Mac: a CPU burner (speed
 lines), an OOM-killed and a crashed container (ghosts, belly-up near the surface),
