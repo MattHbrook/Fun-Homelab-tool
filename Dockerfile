@@ -28,7 +28,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 FROM gcr.io/distroless/static-debian12:nonroot
 LABEL org.opencontainers.image.title="Tidepool" \
       org.opencontainers.image.description="Your homelab as a living aquarium" \
-      org.opencontainers.image.source="https://github.com/MattHbrook/Fun-Homelab-tool" \
+      org.opencontainers.image.source="https://github.com/MattHbrook/Tidepool" \
       org.opencontainers.image.licenses="MIT"
 COPY --from=build /out/tidepool /tidepool
 COPY --from=build --chown=65532:65532 /out/data /data

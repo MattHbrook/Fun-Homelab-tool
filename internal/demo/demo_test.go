@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
+	"github.com/MattHbrook/Tidepool/internal/tank"
 )
 
 func TestDemoBehavesLikeADaemon(t *testing.T) {

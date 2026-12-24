@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
+	"github.com/MattHbrook/Tidepool/internal/tank"
 )
 
 var entry = tank.Entry{Key: "plex", Nickname: "Sir Plex", Kind: tank.KindSick, Severity: tank.SevBad,

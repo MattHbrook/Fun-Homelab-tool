@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
+	"github.com/MattHbrook/Tidepool/internal/tank"
 
 	_ "modernc.org/sqlite"
 )

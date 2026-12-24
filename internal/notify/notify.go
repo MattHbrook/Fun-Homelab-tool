@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
+	"github.com/MattHbrook/Tidepool/internal/tank"
 )
 
 // Payload is the JSON body sent in "json" format.

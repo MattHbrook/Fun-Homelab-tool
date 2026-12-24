@@ -13,9 +13,9 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/engine"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/store"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
+	"github.com/MattHbrook/Tidepool/internal/engine"
+	"github.com/MattHbrook/Tidepool/internal/store"
+	"github.com/MattHbrook/Tidepool/internal/tank"
 )
 
 type fakeTank struct {

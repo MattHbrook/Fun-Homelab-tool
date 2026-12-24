@@ -16,10 +16,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/docker"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/engine"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/store"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
+	"github.com/MattHbrook/Tidepool/internal/docker"
+	"github.com/MattHbrook/Tidepool/internal/engine"
+	"github.com/MattHbrook/Tidepool/internal/store"
+	"github.com/MattHbrook/Tidepool/internal/tank"
 )
 
 // Tank is the part of the engine the server needs (an interface for tests).

@@ -19,16 +19,16 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/config"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/demo"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/docker"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/engine"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/ha"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/notify"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/server"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/store"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
-	"github.com/MattHbrook/Fun-Homelab-tool/web"
+	"github.com/MattHbrook/Tidepool/internal/config"
+	"github.com/MattHbrook/Tidepool/internal/demo"
+	"github.com/MattHbrook/Tidepool/internal/docker"
+	"github.com/MattHbrook/Tidepool/internal/engine"
+	"github.com/MattHbrook/Tidepool/internal/ha"
+	"github.com/MattHbrook/Tidepool/internal/notify"
+	"github.com/MattHbrook/Tidepool/internal/server"
+	"github.com/MattHbrook/Tidepool/internal/store"
+	"github.com/MattHbrook/Tidepool/internal/tank"
+	"github.com/MattHbrook/Tidepool/web"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".

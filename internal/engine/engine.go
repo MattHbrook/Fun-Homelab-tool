@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/docker"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/ha"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/store"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
+	"github.com/MattHbrook/Tidepool/internal/docker"
+	"github.com/MattHbrook/Tidepool/internal/ha"
+	"github.com/MattHbrook/Tidepool/internal/store"
+	"github.com/MattHbrook/Tidepool/internal/tank"
 )
 
 // Config tunes the engine.

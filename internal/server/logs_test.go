@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/docker"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/engine"
+	"github.com/MattHbrook/Tidepool/internal/docker"
+	"github.com/MattHbrook/Tidepool/internal/engine"
 )
 
 // logTank adds Logs to the fake tank.

@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/docker"
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/ha"
+	"github.com/MattHbrook/Tidepool/internal/docker"
+	"github.com/MattHbrook/Tidepool/internal/ha"
 )
 
 type box struct {

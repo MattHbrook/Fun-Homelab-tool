@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
+	"github.com/MattHbrook/Tidepool/internal/tank"
 )
 
 func open(t *testing.T) *Store {

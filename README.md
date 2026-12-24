@@ -155,7 +155,7 @@ which only works when the source is in the folder (option B).
 
 ```bash
 cd /srv   # or wherever you keep compose projects
-git clone https://github.com/MattHbrook/Fun-Homelab-tool.git tidepool
+git clone https://github.com/MattHbrook/Tidepool.git tidepool
 cd tidepool
 cp .env.example .env   # optional: set TIDEPOOL_TANK_NAME, TZ, notifications...
 TIDEPOOL_TAG=local docker compose up -d --build
