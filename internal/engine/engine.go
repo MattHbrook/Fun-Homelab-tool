@@ -303,9 +303,14 @@ func (e *Engine) watchEvents(ctx context.Context) {
 			return
 		}
 		if time.Since(started) > time.Minute {
+			// A long-lived stream ending is routine: socket proxies such as
+			// tecnativa's HAProxy recycle idle connections every 10 minutes.
+			// Polling covers the moment it takes to reconnect.
 			backoff = time.Second
+			e.log.Debug("docker event stream recycled; reconnecting", "err", err)
+		} else {
+			e.log.Warn("docker event stream ended; reconnecting", "err", err, "in", backoff)
 		}
-		e.log.Warn("docker event stream ended; reconnecting", "err", err, "in", backoff)
 		select {
 		case <-time.After(backoff):
 		case <-ctx.Done():
@@ -382,7 +387,7 @@ func (e *Engine) refresh(ctx context.Context, dirty map[string]bool) {
 	e.connected, e.lastErr = true, ""
 
 	now := e.now()
-	obs := e.observationsLocked()
+	obs := e.observationsLocked(false)
 	prev := make(map[string]tank.Memory, len(e.records))
 	for k, r := range e.records {
 		prev[k] = r.Memory
@@ -541,10 +546,13 @@ func (e *Engine) namerLocked() tank.Namer {
 	}
 }
 
-func (e *Engine) observationsLocked() []tank.Observation {
+// observationsLocked merges list, inspect and stats data. With visibleOnly,
+// stopped containers are dropped when ShowStopped is off; the journal always
+// sees everything so a stop is narrated as a stop, not a disappearance.
+func (e *Engine) observationsLocked(visibleOnly bool) []tank.Observation {
 	obs := make([]tank.Observation, 0, len(e.containers))
 	for _, c := range e.containers {
-		if !e.cfg.ShowStopped && c.State != "running" && c.State != "restarting" && c.State != "paused" {
+		if visibleOnly && !e.cfg.ShowStopped && c.State != "running" && c.State != "restarting" && c.State != "paused" {
 			continue
 		}
 		o := tank.Observation{
@@ -577,7 +585,7 @@ func (e *Engine) observationsLocked() []tank.Observation {
 
 // rebuildLocked recomputes the snapshot from current state. Caller holds mu.
 func (e *Engine) rebuildLocked(now time.Time) {
-	obs := e.observationsLocked()
+	obs := e.observationsLocked(true)
 	fish := make([]tank.Fish, 0, len(obs))
 	var counts Counts
 	var cpu float64

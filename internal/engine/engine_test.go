@@ -172,10 +172,20 @@ func TestEngineLifecycle(t *testing.T) {
 func TestEngineHidesStoppedWhenAsked(t *testing.T) {
 	f := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}}
 	f.set(ctr("1", "a", "running", "Up"), ctr("2", "b", "exited", "Exited (0) 1 hour ago"))
-	e, _ := newEngine(t, filepath.Join(t.TempDir(), "t.db"), f, Config{ShowStopped: false})
+	e, st := newEngine(t, filepath.Join(t.TempDir(), "t.db"), f, Config{ShowStopped: false})
 	e.refresh(context.Background(), nil)
 	if n := len(e.Snapshot().Fish); n != 1 {
 		t.Fatalf("stopped containers should be hidden, got %d fish", n)
+	}
+	// Stopping a visible container is a nap, not a disappearance.
+	f.set(ctr("1", "a", "exited", "Exited (0) 1 second ago"), ctr("2", "b", "exited", "Exited (0) 1 hour ago"))
+	e.refresh(context.Background(), nil)
+	if n := len(e.Snapshot().Fish); n != 0 {
+		t.Fatalf("now both are stopped and hidden, got %d fish", n)
+	}
+	got := journalKinds(t, st)
+	if got[len(got)-1] != "napping:a" {
+		t.Fatalf("a hidden stop should still be journaled as a nap: %v", got)
 	}
 }
 
