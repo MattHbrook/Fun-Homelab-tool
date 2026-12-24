@@ -1,0 +1,239 @@
+package engine
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/docker"
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/store"
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
+)
+
+// fake is a scriptable docker.Source.
+type fake struct {
+	mu       sync.Mutex
+	list     []docker.Container
+	inspects map[string]docker.Inspect
+	stats    map[string]docker.Stats
+	listErr  error
+}
+
+func (f *fake) List(context.Context) ([]docker.Container, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]docker.Container(nil), f.list...), f.listErr
+}
+func (f *fake) Inspect(_ context.Context, id string) (docker.Inspect, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.inspects[id], nil
+}
+func (f *fake) Stats(_ context.Context, id string) (docker.Stats, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stats[id], nil
+}
+func (f *fake) Info(context.Context) (docker.Info, error) {
+	return docker.Info{Name: "nas", NCPU: 4}, nil
+}
+func (f *fake) Events(ctx context.Context) (<-chan docker.Event, <-chan error) {
+	ch := make(chan docker.Event)
+	errs := make(chan error, 1)
+	go func() { <-ctx.Done(); close(ch); errs <- ctx.Err() }()
+	return ch, errs
+}
+func (f *fake) Ping(context.Context) error { return nil }
+
+func (f *fake) set(cs ...docker.Container) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.list = cs
+}
+
+func ctr(id, name, state, status string) docker.Container {
+	return docker.Container{ID: id, Names: []string{"/" + name}, Image: name + ":latest", ImageID: "img-" + name,
+		State: state, Status: status, Labels: map[string]string{}}
+}
+
+func newEngine(t *testing.T, path string, src docker.Source, cfg Config) (*Engine, *store.Store) {
+	t.Helper()
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	e := New(src, st, cfg, log, nil)
+	recs, err := st.LoadFish(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.records = recs
+	e.bootstrap = len(recs) == 0
+	return e, st
+}
+
+func journalKinds(t *testing.T, st *store.Store) []string {
+	es, err := st.Journal(context.Background(), store.JournalQuery{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for i := len(es) - 1; i >= 0; i-- {
+		out = append(out, es[i].Kind+":"+es[i].Key)
+	}
+	return out
+}
+
+func TestEngineLifecycle(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "t.db")
+	f := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}}
+	f.set(ctr("1", "plex", "running", "Up 2 hours"), ctr("2", "db", "running", "Up 2 hours (healthy)"),
+		ctr("3", "hidden-thing", "running", "Up"))
+	e, st := newEngine(t, path, f, Config{Hide: []string{"hidden-*"}, ShowStopped: true, TankName: "Reef"})
+
+	updates, cancel := e.Subscribe()
+	defer cancel()
+
+	e.refresh(ctx, nil)
+	snap := e.Snapshot()
+	if len(snap.Fish) != 2 || snap.Counts.Running != 2 || !snap.Connected || snap.TankName != "Reef" {
+		t.Fatalf("first snapshot: %+v", snap)
+	}
+	if got := journalKinds(t, st); len(got) != 1 || got[0] != "filled:" {
+		t.Fatalf("bootstrap journal: %v", got)
+	}
+	select {
+	case u := <-updates:
+		if u.Snapshot == nil || len(u.Entries) != 1 {
+			t.Fatalf("update: %+v", u)
+		}
+	default:
+		t.Fatal("subscriber got nothing")
+	}
+
+	// db gets sick, plex crashes, a new container hatches.
+	f.set(ctr("1", "plex", "exited", "Exited (139) 1 second ago"), ctr("2", "db", "running", "Up 2 hours (unhealthy)"),
+		ctr("4", "newbie", "running", "Up 1 second"))
+	f.inspects["1"] = func() docker.Inspect { var in docker.Inspect; in.State.ExitCode = 139; return in }()
+	e.refresh(ctx, map[string]bool{"1": true})
+	snap = e.Snapshot()
+	byKey := map[string]tank.Fish{}
+	for _, fi := range snap.Fish {
+		byKey[fi.Key] = fi
+	}
+	if byKey["plex"].Condition != tank.CondGhost || byKey["db"].Condition != tank.CondSick {
+		t.Fatalf("conditions: plex=%s db=%s", byKey["plex"].Condition, byKey["db"].Condition)
+	}
+	if byKey["plex"].Restarts != 1 {
+		t.Errorf("a crash should count as an incident: %d", byKey["plex"].Restarts)
+	}
+	if snap.Mood.Score >= 90 {
+		t.Errorf("mood should drop: %+v", snap.Mood)
+	}
+	want := []string{"filled:", "died:plex", "sick:db", "hatched:newbie"}
+	got := journalKinds(t, st)
+	if len(got) != len(want) {
+		t.Fatalf("journal = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("journal = %v, want %v", got, want)
+		}
+	}
+
+	// Rename sticks across a restart of Tidepool itself.
+	if err := e.SetNickname(ctx, "db", "Crabby"); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := e.Fish("db"); fi.Nickname != "Crabby" {
+		t.Fatalf("nickname: %q", fi.Nickname)
+	}
+	// newbie is removed while Tidepool is "offline".
+	f.set(ctr("1", "plex", "exited", "Exited (139) 1 second ago"), ctr("2", "db", "running", "Up 2 hours (unhealthy)"))
+	e2, st2 := newEngine(t, path+"", f, Config{ShowStopped: true})
+	_ = st2
+	e2.refresh(ctx, nil)
+	if fi, _ := e2.Fish("db"); fi.Nickname != "Crabby" {
+		t.Fatalf("nickname lost after restart: %q", fi.Nickname)
+	}
+	got = journalKinds(t, st2)
+	if got[len(got)-1] != "vanished:newbie" {
+		t.Fatalf("expected the removal to be noticed after restart: %v", got)
+	}
+}
+
+func TestEngineHidesStoppedWhenAsked(t *testing.T) {
+	f := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}}
+	f.set(ctr("1", "a", "running", "Up"), ctr("2", "b", "exited", "Exited (0) 1 hour ago"))
+	e, _ := newEngine(t, filepath.Join(t.TempDir(), "t.db"), f, Config{ShowStopped: false})
+	e.refresh(context.Background(), nil)
+	if n := len(e.Snapshot().Fish); n != 1 {
+		t.Fatalf("stopped containers should be hidden, got %d fish", n)
+	}
+}
+
+func TestEngineStatsComputeCPU(t *testing.T) {
+	f := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}}
+	f.set(ctr("1", "busy", "running", "Up"))
+	e, _ := newEngine(t, filepath.Join(t.TempDir(), "t.db"), f, Config{})
+	e.refreshInfo(context.Background())
+	e.refresh(context.Background(), nil)
+
+	sample := func(total, system uint64, mem uint64, at time.Time) docker.Stats {
+		var s docker.Stats
+		s.Read = at
+		s.CPUStats.CPUUsage.TotalUsage = total
+		s.CPUStats.SystemUsage = system
+		s.CPUStats.OnlineCPUs = 4
+		s.MemoryStats.Usage = mem
+		s.MemoryStats.Stats = map[string]uint64{"inactive_file": mem / 4}
+		return s
+	}
+	t0 := time.Now()
+	f.mu.Lock()
+	f.stats["1"] = sample(0, 0, 400<<20, t0)
+	f.mu.Unlock()
+	e.sampleStats(context.Background())
+	f.mu.Lock()
+	// 3.6s of CPU over 1s wall on 4 cores => 360%: busy.
+	f.stats["1"] = sample(3_600_000_000, 4_000_000_000, 400<<20, t0.Add(time.Second))
+	f.mu.Unlock()
+	e.sampleStats(context.Background())
+
+	fi, ok := e.Fish("busy")
+	if !ok {
+		t.Fatal("fish missing")
+	}
+	if fi.CPU < 359 || fi.CPU > 361 || fi.Condition != tank.CondBusy {
+		t.Errorf("cpu=%v condition=%s", fi.CPU, fi.Condition)
+	}
+	if fi.MemBytes != 300<<20 {
+		t.Errorf("working set should exclude inactive_file: %d", fi.MemBytes)
+	}
+	if fi.Speed < 1.9 {
+		t.Errorf("busy fish should be fast: %v", fi.Speed)
+	}
+}
+
+func TestEngineDockerDown(t *testing.T) {
+	f := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}, listErr: io.ErrUnexpectedEOF}
+	e, _ := newEngine(t, filepath.Join(t.TempDir(), "t.db"), f, Config{})
+	e.refresh(context.Background(), nil)
+	s := e.Snapshot()
+	if s.Connected || s.Error == "" {
+		t.Fatalf("should report disconnected: %+v", s)
+	}
+}
+
+func TestPluralize(t *testing.T) {
+	if pluralize(1, "fish", "fishes") != "1 fish" || pluralize(12, "fish", "fishes") != "12 fishes" || itoa(-7) != "-7" || itoa(0) != "0" {
+		t.Error("pluralize/itoa")
+	}
+}

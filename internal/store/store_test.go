@@ -1,0 +1,146 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
+)
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(filepath.Join(t.TempDir(), "nested", "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestFishRoundTripKeepsNickname(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	t0 := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	rec := FishRecord{
+		Memory: tank.Memory{Key: "plex", ID: "abc", ImageID: "img", Image: "plex:latest", State: "running",
+			Health: "healthy", ExitCode: 0, StartedAt: t0, Nickname: "Sir Plex", Species: "angelfish"},
+		FirstSeen: t0, LastSeen: t0, Restarts: 2, Molts: 1,
+	}
+	if err := s.SaveFish(ctx, []FishRecord{rec}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetNickname(ctx, "plex", "Bubbles"); err != nil {
+		t.Fatal(err)
+	}
+	// A later save must not wipe the user's nickname.
+	rec.Restarts = 3
+	rec.Memory.Gone = true
+	if err := s.SaveFish(ctx, []FishRecord{rec}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.LoadFish(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := got["plex"]
+	if r.Nickname != "Bubbles" || r.Restarts != 3 || r.Molts != 1 || !r.Memory.Gone {
+		t.Errorf("unexpected record: %+v", r)
+	}
+	if !r.Memory.StartedAt.Equal(t0) || !r.FirstSeen.Equal(t0) {
+		t.Errorf("times not preserved: %v %v", r.Memory.StartedAt, r.FirstSeen)
+	}
+	if err := s.SetNickname(ctx, "nope", "x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("want ErrNotFound, got %v", err)
+	}
+}
+
+func TestJournalPagingAndFilters(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	base := time.Now().Add(-2 * time.Hour)
+	var es []tank.Entry
+	for i := 0; i < 10; i++ {
+		sev := tank.SevInfo
+		if i%3 == 0 {
+			sev = tank.SevBad
+		}
+		key := "a"
+		if i%2 == 0 {
+			key = "b"
+		}
+		es = append(es, tank.Entry{Time: base.Add(time.Duration(i) * 10 * time.Minute), Key: key,
+			Nickname: key, Kind: "k", Severity: sev, Title: "t"})
+	}
+	if err := s.AddEntries(ctx, es); err != nil {
+		t.Fatal(err)
+	}
+	if es[9].ID == 0 {
+		t.Fatal("ids should be filled in")
+	}
+	page1, _ := s.Journal(ctx, JournalQuery{Limit: 4})
+	if len(page1) != 4 || page1[0].ID != es[9].ID {
+		t.Fatalf("newest first expected: %+v", page1)
+	}
+	page2, _ := s.Journal(ctx, JournalQuery{Limit: 4, BeforeID: page1[3].ID})
+	if len(page2) != 4 || page2[0].ID != page1[3].ID-1 {
+		t.Fatalf("paging broken: %+v", page2)
+	}
+	onlyA, _ := s.Journal(ctx, JournalQuery{Key: "a"})
+	if len(onlyA) != 5 {
+		t.Errorf("key filter: %d", len(onlyA))
+	}
+	bad, _ := s.Journal(ctx, JournalQuery{Severity: tank.SevBad})
+	if len(bad) != 4 {
+		t.Errorf("severity filter: %d", len(bad))
+	}
+	n, _ := s.CountSince(ctx, tank.SevBad, base.Add(25*time.Minute))
+	if n != 3 { // i = 3, 6, 9
+		t.Errorf("CountSince = %d", n)
+	}
+	if err := s.Prune(ctx, time.Now(), time.Hour, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	left, _ := s.Journal(ctx, JournalQuery{})
+	if len(left) != 3 { // entries at +70..+90 min are newer than an hour ago; +60 sits on the boundary
+		t.Errorf("prune left %d entries", len(left))
+	}
+}
+
+func TestSamplesBucketToMinute(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	t0 := time.Now().Truncate(time.Minute).Add(-10 * time.Minute)
+	_ = s.AddSamples(ctx, t0.Add(5*time.Second), map[string]Sample{"plex": {CPU: 1, Mem: 100}})
+	_ = s.AddSamples(ctx, t0.Add(40*time.Second), map[string]Sample{"plex": {CPU: 2, Mem: 200}})
+	_ = s.AddSamples(ctx, t0.Add(70*time.Second), map[string]Sample{"plex": {CPU: 3, Mem: 300}, "x": {CPU: 9}})
+	pts, err := s.Samples(ctx, "plex", t0.Add(-time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pts) != 2 || pts[0].CPU != 2 || pts[1].Mem != 300 {
+		t.Errorf("unexpected samples: %+v", pts)
+	}
+	if err := s.Prune(ctx, t0.Add(90*time.Second), time.Minute, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	pts, _ = s.Samples(ctx, "plex", time.Time{})
+	if len(pts) != 1 {
+		t.Errorf("prune should keep only the newest minute, got %d", len(pts))
+	}
+}
+
+func TestMeta(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if v, err := s.Meta(ctx, "missing"); err != nil || v != "" {
+		t.Errorf("missing meta: %q %v", v, err)
+	}
+	_ = s.SetMeta(ctx, "k", "1")
+	_ = s.SetMeta(ctx, "k", "2")
+	if v, _ := s.Meta(ctx, "k"); v != "2" {
+		t.Errorf("meta = %q", v)
+	}
+}

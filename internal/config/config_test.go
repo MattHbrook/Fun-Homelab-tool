@@ -1,0 +1,69 @@
+package config
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func env(m map[string]string) Getenv { return func(k string) string { return m[k] } }
+
+func TestDefaults(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Listen != ":8765" || c.DataDir != "/data" || c.PollInterval != 5*time.Second ||
+		!c.ShowStopped || c.Demo || c.NotifyFormat != "json" || len(c.Hide) != 0 ||
+		c.SampleRetention != 7*24*time.Hour {
+		t.Errorf("unexpected defaults: %+v", c)
+	}
+	if strings.Join(c.NotifyKinds, ",") != "sick,died,overate,frantic" {
+		t.Errorf("notify kinds: %v", c.NotifyKinds)
+	}
+}
+
+func TestOverrides(t *testing.T) {
+	c, err := Load(env(map[string]string{
+		"TIDEPOOL_DEMO":              "yes",
+		"TIDEPOOL_HIDE":              " buildx_* , tidepool* ,",
+		"TIDEPOOL_HISTORY_RETENTION": "3d",
+		"TIDEPOOL_STATS_INTERVAL":    "30s",
+		"TIDEPOOL_SHOW_STOPPED":      "false",
+		"TIDEPOOL_NOTIFY_FORMAT":     "NTFY",
+		"TIDEPOOL_AUTH_USER":         "me",
+		"TIDEPOOL_AUTH_PASSWORD":     "pw",
+		"TIDEPOOL_BASE_URL":          "http://nas:8765/",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Demo || c.ShowStopped || c.StatsInterval != 30*time.Second || c.SampleRetention != 72*time.Hour {
+		t.Errorf("overrides not applied: %+v", c)
+	}
+	if strings.Join(c.Hide, "|") != "buildx_*|tidepool*" {
+		t.Errorf("hide list: %q", c.Hide)
+	}
+	if c.NotifyFormat != "ntfy" || c.BaseURL != "http://nas:8765" {
+		t.Errorf("format/base: %q %q", c.NotifyFormat, c.BaseURL)
+	}
+}
+
+func TestErrors(t *testing.T) {
+	_, err := Load(env(map[string]string{
+		"TIDEPOOL_POLL_INTERVAL":     "soon",
+		"TIDEPOOL_DEMO":              "maybe",
+		"TIDEPOOL_NOTIFY_FORMAT":     "pigeon",
+		"TIDEPOOL_AUTH_USER":         "me",
+		"TIDEPOOL_STATS_CONCURRENCY": "-1",
+		"TIDEPOOL_STATS_INTERVAL":    "1s",
+	}))
+	if err == nil {
+		t.Fatal("expected errors")
+	}
+	for _, want := range []string{"TIDEPOOL_POLL_INTERVAL", "TIDEPOOL_DEMO", "pigeon", "set together", "CONCURRENCY", "at least 2s"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error should mention %q: %v", want, err)
+		}
+	}
+}

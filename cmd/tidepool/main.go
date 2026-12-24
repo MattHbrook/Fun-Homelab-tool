@@ -1,0 +1,176 @@
+// Command tidepool turns the containers on a Docker host into a living aquarium.
+//
+//	tidepool              serve the web UI (default)
+//	tidepool healthcheck  exit 0 if the local server is healthy (for Docker HEALTHCHECK)
+//	tidepool version      print the version
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/config"
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/demo"
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/docker"
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/engine"
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/notify"
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/server"
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/store"
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
+	"github.com/MattHbrook/Fun-Homelab-tool/web"
+)
+
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
+func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "healthcheck":
+			os.Exit(healthcheck())
+		case "version", "--version", "-v":
+			fmt.Println("tidepool", version)
+			return
+		case "serve":
+		default:
+			fmt.Fprintf(os.Stderr, "unknown command %q (try: serve, healthcheck, version)\n", os.Args[1])
+			os.Exit(2)
+		}
+	}
+	if err := run(); err != nil {
+		slog.Error("tidepool stopped", "err", err)
+		os.Exit(1)
+	}
+}
+
+// healthcheck asks the running server's /healthz. Distroless has no curl,
+// so the binary checks itself.
+func healthcheck() int {
+	cfg, _ := config.Load(nil)
+	_, port, err := net.SplitHostPort(cfg.Listen)
+	if err != nil || port == "" {
+		port = "8765"
+	}
+	c := &http.Client{Timeout: 4 * time.Second}
+	req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+port+"/healthz", nil)
+	resp, err := c.Do(req)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "unhealthy:", err)
+		return 1
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintln(os.Stderr, "unhealthy:", resp.Status)
+		return 1
+	}
+	return 0
+}
+
+func run() error {
+	cfg, err := config.Load(nil)
+	level := slog.LevelInfo
+	switch cfg.LogLevel {
+	case "debug":
+		level = slog.LevelDebug
+	case "warn":
+		level = slog.LevelWarn
+	case "error":
+		level = slog.LevelError
+	}
+	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
+	slog.SetDefault(log)
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	dbFile := "tidepool.db"
+	if cfg.Demo {
+		dbFile = "tidepool-demo.db" // never mix pretend fish with real ones
+	}
+	st, err := store.Open(filepath.Join(cfg.DataDir, dbFile))
+	if err != nil {
+		return fmt.Errorf("open database in %s: %w (is the data volume writable by uid 65532?)", cfg.DataDir, err)
+	}
+	defer st.Close()
+
+	var src docker.Source
+	if cfg.Demo {
+		d := demo.New(uint64(time.Now().UnixNano()), 4*time.Second)
+		go d.Run(ctx)
+		src = d
+		log.Info("demo mode: simulating a homelab, no Docker access needed")
+	} else {
+		c, err := docker.New(cfg.DockerHost)
+		if err != nil {
+			return err
+		}
+		src = c
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		if err := c.Ping(pctx); err != nil {
+			log.Warn("cannot reach Docker yet; will keep trying", "host", cfg.DockerHost, "err", err)
+		}
+		cancel()
+	}
+
+	n := notify.New(cfg.NotifyURL, cfg.NotifyFormat, cfg.NotifyKinds, cfg.NotifyCooldown, cfg.BaseURL, log)
+	var onEntry func(e tank.Entry)
+	if n != nil {
+		onEntry = n.Handle
+		log.Info("notifications enabled", "format", cfg.NotifyFormat, "events", strings.Join(cfg.NotifyKinds, ","))
+	}
+
+	eng := engine.New(src, st, engine.Config{
+		PollInterval: cfg.PollInterval, StatsInterval: cfg.StatsInterval,
+		StatsConcurrency: cfg.StatsConcurrency, Hide: cfg.Hide, ShowStopped: cfg.ShowStopped,
+		SampleRetention: cfg.SampleRetention, JournalRetention: cfg.JournalRetention,
+		TankName: cfg.TankName, Demo: cfg.Demo,
+	}, log, onEntry)
+
+	srv := &server.Server{
+		Tank: eng, Store: st, Static: web.Static(), User: cfg.BasicAuthUser, Pass: cfg.BasicAuthPass,
+		Log: log, Version: version,
+		Settings: map[string]any{
+			"tankName": cfg.TankName, "demo": cfg.Demo, "pollInterval": cfg.PollInterval.String(),
+			"statsInterval": cfg.StatsInterval.String(), "showStopped": cfg.ShowStopped,
+			"hide": cfg.Hide, "notifications": n != nil, "auth": cfg.BasicAuthUser != "",
+			"historyRetention": cfg.SampleRetention.String(),
+		},
+	}
+	httpSrv := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	engErr := make(chan error, 1)
+	go func() { engErr <- eng.Run(ctx) }()
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = httpSrv.Shutdown(sctx)
+	}()
+
+	log.Info("tidepool is swimming", "version", version, "listen", cfg.Listen, "docker", cfg.DockerHost, "data", cfg.DataDir)
+	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	if err := <-engErr; err != nil {
+		return err
+	}
+	log.Info("tidepool drained; goodbye")
+	return nil
+}

@@ -1,0 +1,152 @@
+// Package config reads Tidepool's settings from environment variables.
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config holds every setting. See the README for the reference table.
+type Config struct {
+	Listen           string
+	DataDir          string
+	DockerHost       string
+	Demo             bool
+	TankName         string
+	PollInterval     time.Duration
+	StatsInterval    time.Duration
+	StatsConcurrency int
+	ShowStopped      bool
+	Hide             []string
+	SampleRetention  time.Duration
+	JournalRetention time.Duration
+	BasicAuthUser    string
+	BasicAuthPass    string
+	NotifyURL        string
+	NotifyFormat     string // json | ntfy
+	NotifyKinds      []string
+	NotifyCooldown   time.Duration
+	TZ               string
+	LogLevel         string
+	BaseURL          string // public URL, used in notification links
+}
+
+// Getenv abstracts os.Getenv for tests.
+type Getenv func(string) string
+
+// Load reads the environment.
+func Load(get Getenv) (Config, error) {
+	if get == nil {
+		get = os.Getenv
+	}
+	var errs []string
+	str := func(k, def string) string {
+		if v := strings.TrimSpace(get(k)); v != "" {
+			return v
+		}
+		return def
+	}
+	dur := func(k string, def time.Duration) time.Duration {
+		v := strings.TrimSpace(get(k))
+		if v == "" {
+			return def
+		}
+		d, err := parseDuration(v)
+		if err != nil || d <= 0 {
+			errs = append(errs, fmt.Sprintf("%s: invalid duration %q", k, v))
+			return def
+		}
+		return d
+	}
+	boolean := func(k string, def bool) bool {
+		v := strings.TrimSpace(get(k))
+		if v == "" {
+			return def
+		}
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			switch strings.ToLower(v) {
+			case "yes", "on":
+				return true
+			case "no", "off":
+				return false
+			}
+			errs = append(errs, fmt.Sprintf("%s: invalid boolean %q", k, v))
+			return def
+		}
+		return b
+	}
+	integer := func(k string, def int) int {
+		v := strings.TrimSpace(get(k))
+		if v == "" {
+			return def
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			errs = append(errs, fmt.Sprintf("%s: invalid number %q", k, v))
+			return def
+		}
+		return n
+	}
+	list := func(k, def string) []string {
+		var out []string
+		for _, p := range strings.Split(str(k, def), ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+
+	c := Config{
+		Listen:           str("TIDEPOOL_LISTEN", ":8765"),
+		DataDir:          str("TIDEPOOL_DATA_DIR", "/data"),
+		DockerHost:       str("DOCKER_HOST", "unix:///var/run/docker.sock"),
+		Demo:             boolean("TIDEPOOL_DEMO", false),
+		TankName:         str("TIDEPOOL_TANK_NAME", "Tidepool"),
+		PollInterval:     dur("TIDEPOOL_POLL_INTERVAL", 5*time.Second),
+		StatsInterval:    dur("TIDEPOOL_STATS_INTERVAL", 10*time.Second),
+		StatsConcurrency: integer("TIDEPOOL_STATS_CONCURRENCY", 6),
+		ShowStopped:      boolean("TIDEPOOL_SHOW_STOPPED", true),
+		Hide:             list("TIDEPOOL_HIDE", ""),
+		SampleRetention:  dur("TIDEPOOL_HISTORY_RETENTION", 7*24*time.Hour),
+		JournalRetention: dur("TIDEPOOL_JOURNAL_RETENTION", 90*24*time.Hour),
+		BasicAuthUser:    str("TIDEPOOL_AUTH_USER", ""),
+		BasicAuthPass:    str("TIDEPOOL_AUTH_PASSWORD", ""),
+		NotifyURL:        str("TIDEPOOL_NOTIFY_URL", ""),
+		NotifyFormat:     strings.ToLower(str("TIDEPOOL_NOTIFY_FORMAT", "json")),
+		NotifyKinds:      list("TIDEPOOL_NOTIFY_EVENTS", "sick,died,overate,frantic"),
+		NotifyCooldown:   dur("TIDEPOOL_NOTIFY_COOLDOWN", 15*time.Minute),
+		TZ:               str("TZ", ""),
+		LogLevel:         strings.ToLower(str("TIDEPOOL_LOG_LEVEL", "info")),
+		BaseURL:          strings.TrimRight(str("TIDEPOOL_BASE_URL", ""), "/"),
+	}
+	if c.NotifyFormat != "json" && c.NotifyFormat != "ntfy" {
+		errs = append(errs, fmt.Sprintf("TIDEPOOL_NOTIFY_FORMAT: must be json or ntfy, got %q", c.NotifyFormat))
+	}
+	if (c.BasicAuthUser == "") != (c.BasicAuthPass == "") {
+		errs = append(errs, "TIDEPOOL_AUTH_USER and TIDEPOOL_AUTH_PASSWORD must be set together")
+	}
+	if c.StatsInterval < 2*time.Second {
+		errs = append(errs, "TIDEPOOL_STATS_INTERVAL: must be at least 2s")
+	}
+	if len(errs) > 0 {
+		return c, fmt.Errorf("config: %s", strings.Join(errs, "; "))
+	}
+	return c, nil
+}
+
+// parseDuration accepts Go durations plus a "d" (days) suffix: "7d", "36h", "90s".
+func parseDuration(v string) (time.Duration, error) {
+	if strings.HasSuffix(v, "d") {
+		n, err := strconv.ParseFloat(strings.TrimSuffix(v, "d"), 64)
+		if err != nil {
+			return 0, err
+		}
+		return time.Duration(n * float64(24*time.Hour)), nil
+	}
+	return time.ParseDuration(v)
+}

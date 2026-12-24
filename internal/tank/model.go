@@ -1,0 +1,210 @@
+package tank
+
+import (
+	"math"
+	"strings"
+	"time"
+)
+
+// Conditions a creature can be in. The UI draws each one differently.
+const (
+	CondThriving = "thriving" // running, healthy or no healthcheck
+	CondBusy     = "busy"     // running hot (high CPU)
+	CondHatching = "hatching" // created / health: starting
+	CondSick     = "sick"     // healthcheck failing
+	CondFrantic  = "frantic"  // restarting loop
+	CondFrozen   = "frozen"   // paused
+	CondSleeping = "sleeping" // exited cleanly (code 0)
+	CondGhost    = "ghost"    // exited with an error, OOM, or dead
+)
+
+// Fish is one container as seen by the tank. It is what the UI renders.
+type Fish struct {
+	Key       string    `json:"key"` // container name: stable across recreates
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Nickname  string    `json:"nickname"`
+	Image     string    `json:"image"`
+	ImageID   string    `json:"-"`
+	Project   string    `json:"project,omitempty"`
+	Service   string    `json:"service,omitempty"`
+	Species   string    `json:"species"`
+	Role      string    `json:"role"`
+	Hue       int       `json:"hue"`
+	Pattern   int       `json:"pattern"`
+	Size      float64   `json:"size"`
+	Speed     float64   `json:"speed"`
+	Condition string    `json:"condition"`
+	State     string    `json:"state"`  // docker state: running, exited...
+	Status    string    `json:"status"` // docker human status: "Up 2 hours (healthy)"
+	Health    string    `json:"health,omitempty"`
+	ExitCode  int       `json:"exitCode"`
+	OOMKilled bool      `json:"oomKilled,omitempty"`
+	StartedAt time.Time `json:"startedAt,omitzero"`
+	FirstSeen time.Time `json:"firstSeen,omitzero"`
+	Restarts  int       `json:"restarts"`
+	Molts     int       `json:"molts"` // image updates observed
+
+	CPU      float64 `json:"cpu"`      // percent of one core
+	MemBytes uint64  `json:"memBytes"` // working set
+	MemLimit uint64  `json:"memLimit"`
+	NetRx    float64 `json:"netRx"` // bytes/sec
+	NetTx    float64 `json:"netTx"`
+	Pids     uint64  `json:"pids"`
+}
+
+// Observation is the raw, merged Docker view of one container at one moment.
+// The engine builds these; Derive turns them into Fish.
+type Observation struct {
+	ID        string
+	Name      string
+	Image     string
+	ImageID   string
+	State     string
+	Status    string
+	Labels    map[string]string
+	Health    string // healthy / unhealthy / starting / ""
+	ExitCode  int
+	OOMKilled bool
+	StartedAt time.Time
+	Restarts  int // docker's RestartCount for this container instance
+
+	CPU      float64
+	MemBytes uint64
+	MemLimit uint64
+	NetRx    float64
+	NetTx    float64
+	Pids     uint64
+}
+
+// HealthFromStatus extracts the health state from the list API's Status text,
+// e.g. "Up 3 hours (healthy)" or "Up 5 seconds (health: starting)".
+func HealthFromStatus(status string) string {
+	s := strings.ToLower(status)
+	switch {
+	case strings.Contains(s, "(unhealthy)"):
+		return "unhealthy"
+	case strings.Contains(s, "(healthy)"):
+		return "healthy"
+	case strings.Contains(s, "health: starting"):
+		return "starting"
+	}
+	return ""
+}
+
+// ExitCodeFromStatus parses "Exited (137) 2 minutes ago" → 137.
+func ExitCodeFromStatus(status string) (int, bool) {
+	i := strings.Index(status, "(")
+	j := strings.Index(status, ")")
+	if !strings.HasPrefix(status, "Exited") || i < 0 || j < i {
+		return 0, false
+	}
+	return parseInt(status[i+1 : j])
+}
+
+// BusyCPU is the CPU% (of one core) above which a creature counts as busy.
+const BusyCPU = 85.0
+
+// ConditionOf decides how a creature looks from its docker state.
+func ConditionOf(o Observation) string {
+	switch o.State {
+	case "running":
+		switch o.Health {
+		case "unhealthy":
+			return CondSick
+		case "starting":
+			return CondHatching
+		}
+		if o.CPU >= BusyCPU {
+			return CondBusy
+		}
+		return CondThriving
+	case "restarting":
+		return CondFrantic
+	case "paused":
+		return CondFrozen
+	case "created":
+		return CondHatching
+	case "exited":
+		if CleanExit(o.ExitCode, o.OOMKilled) {
+			return CondSleeping
+		}
+		return CondGhost
+	case "dead", "removing":
+		return CondGhost
+	}
+	return CondSleeping
+}
+
+// Derive builds the renderable Fish from an observation plus remembered facts.
+func Derive(o Observation, nickname string, firstSeen time.Time, restarts, molts int) Fish {
+	project := o.Labels["com.docker.compose.project"]
+	service := o.Labels["com.docker.compose.service"]
+	species := ClassifySpecies(o.Name, o.Image, o.Labels)
+	if nickname == "" {
+		nickname = strings.TrimSpace(o.Labels["tidepool.nickname"])
+	}
+	if nickname == "" {
+		nickname = Nickname(o.Name)
+	}
+	f := Fish{
+		Key:       o.Name,
+		ID:        o.ID,
+		Name:      o.Name,
+		Nickname:  nickname,
+		Image:     o.Image,
+		ImageID:   o.ImageID,
+		Project:   project,
+		Service:   service,
+		Species:   species,
+		Role:      Role[species],
+		Hue:       Hue(o.Name, project, o.Labels),
+		Pattern:   Pattern(o.Name),
+		Condition: ConditionOf(o),
+		State:     o.State,
+		Status:    o.Status,
+		Health:    o.Health,
+		ExitCode:  o.ExitCode,
+		OOMKilled: o.OOMKilled,
+		StartedAt: o.StartedAt,
+		FirstSeen: firstSeen,
+		Restarts:  restarts,
+		Molts:     molts,
+		CPU:       round2(o.CPU),
+		MemBytes:  o.MemBytes,
+		MemLimit:  o.MemLimit,
+		NetRx:     math.Round(o.NetRx),
+		NetTx:     math.Round(o.NetTx),
+		Pids:      o.Pids,
+	}
+	if o.State == "running" {
+		f.Size = round2(SizeFor(o.MemBytes))
+		f.Speed = round2(SpeedFor(o.CPU))
+	} else {
+		// Stopped creatures keep a modest size and don't swim.
+		f.Size = 0.8
+		f.Speed = 0
+	}
+	return f
+}
+
+func round2(v float64) float64 { return math.Round(v*100) / 100 }
+
+// CPUPercent computes CPU usage between two cumulative samples, as a
+// percentage of a single core (so 4 busy cores = 400%), like `docker stats`.
+func CPUPercent(prevTotal, prevSystem, curTotal, curSystem uint64, onlineCPUs int) float64 {
+	if curTotal < prevTotal || curSystem <= prevSystem || onlineCPUs <= 0 {
+		return 0
+	}
+	cpuDelta := float64(curTotal - prevTotal)
+	sysDelta := float64(curSystem - prevSystem)
+	return cpuDelta / sysDelta * float64(onlineCPUs) * 100
+}
+
+// Rate turns two cumulative counters into a per-second rate.
+func Rate(prev, cur uint64, dt time.Duration) float64 {
+	if cur < prev || dt <= 0 {
+		return 0
+	}
+	return float64(cur-prev) / dt.Seconds()
+}

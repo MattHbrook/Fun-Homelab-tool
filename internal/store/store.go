@@ -1,0 +1,353 @@
+// Package store persists Tidepool's memory in a single SQLite file:
+// what each creature looked like last time, the journal, nicknames and
+// per-minute metric samples for sparklines.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/tank"
+
+	_ "modernc.org/sqlite"
+)
+
+// Store wraps the SQLite database.
+type Store struct {
+	db *sql.DB
+}
+
+const schema = `
+CREATE TABLE IF NOT EXISTS fish (
+	key         TEXT PRIMARY KEY,
+	id          TEXT NOT NULL DEFAULT '',
+	image_id    TEXT NOT NULL DEFAULT '',
+	image       TEXT NOT NULL DEFAULT '',
+	state       TEXT NOT NULL DEFAULT '',
+	health      TEXT NOT NULL DEFAULT '',
+	exit_code   INTEGER NOT NULL DEFAULT 0,
+	oom_killed  INTEGER NOT NULL DEFAULT 0,
+	started_at  INTEGER NOT NULL DEFAULT 0,
+	display     TEXT NOT NULL DEFAULT '',
+	species     TEXT NOT NULL DEFAULT '',
+	gone        INTEGER NOT NULL DEFAULT 0,
+	first_seen  INTEGER NOT NULL,
+	last_seen   INTEGER NOT NULL,
+	restarts    INTEGER NOT NULL DEFAULT 0,
+	molts       INTEGER NOT NULL DEFAULT 0,
+	nickname    TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS journal (
+	id        INTEGER PRIMARY KEY AUTOINCREMENT,
+	ts        INTEGER NOT NULL,
+	key       TEXT NOT NULL,
+	nickname  TEXT NOT NULL,
+	species   TEXT NOT NULL DEFAULT '',
+	kind      TEXT NOT NULL,
+	severity  TEXT NOT NULL,
+	title     TEXT NOT NULL,
+	detail    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS journal_ts ON journal(ts);
+CREATE INDEX IF NOT EXISTS journal_key ON journal(key, ts);
+CREATE TABLE IF NOT EXISTS samples (
+	key  TEXT NOT NULL,
+	ts   INTEGER NOT NULL,
+	cpu  REAL NOT NULL,
+	mem  INTEGER NOT NULL,
+	PRIMARY KEY (key, ts)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS samples_ts ON samples(ts);
+CREATE TABLE IF NOT EXISTS meta (
+	k TEXT PRIMARY KEY,
+	v TEXT NOT NULL
+);
+`
+
+// Open opens (creating if needed) the database at path.
+func Open(path string) (*Store, error) {
+	if dir := filepath.Dir(path); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("create data dir: %w", err)
+		}
+	}
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)", path)
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1) // SQLite: one writer; keeps things simple and safe
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return &Store{db: db}, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+// Ping checks the database is usable.
+func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+
+// FishRecord is a persisted creature.
+type FishRecord struct {
+	Memory    tank.Memory
+	FirstSeen time.Time
+	LastSeen  time.Time
+	Restarts  int
+	Molts     int
+	Nickname  string // user-chosen; empty = auto
+}
+
+func unix(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+func fromUnix(ms int64) time.Time {
+	if ms == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms).UTC()
+}
+
+// LoadFish returns every creature the tank has ever known, keyed by name.
+func (s *Store) LoadFish(ctx context.Context) (map[string]FishRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key,id,image_id,image,state,health,exit_code,oom_killed,
+		started_at,display,species,gone,first_seen,last_seen,restarts,molts,nickname FROM fish`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]FishRecord{}
+	for rows.Next() {
+		var r FishRecord
+		var oom, gone int
+		var started, first, last int64
+		m := &r.Memory
+		if err := rows.Scan(&m.Key, &m.ID, &m.ImageID, &m.Image, &m.State, &m.Health, &m.ExitCode, &oom,
+			&started, &m.Nickname, &m.Species, &gone, &first, &last, &r.Restarts, &r.Molts, &r.Nickname); err != nil {
+			return nil, err
+		}
+		m.OOMKilled, m.Gone = oom == 1, gone == 1
+		m.StartedAt = fromUnix(started)
+		r.FirstSeen, r.LastSeen = fromUnix(first), fromUnix(last)
+		out[m.Key] = r
+	}
+	return out, rows.Err()
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// SaveFish upserts creature records (but never overwrites a user nickname).
+func (s *Store) SaveFish(ctx context.Context, recs []FishRecord) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO fish
+		(key,id,image_id,image,state,health,exit_code,oom_killed,started_at,display,species,gone,first_seen,last_seen,restarts,molts)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(key) DO UPDATE SET id=excluded.id, image_id=excluded.image_id, image=excluded.image,
+		state=excluded.state, health=excluded.health, exit_code=excluded.exit_code, oom_killed=excluded.oom_killed,
+		started_at=excluded.started_at, display=excluded.display, species=excluded.species, gone=excluded.gone,
+		last_seen=excluded.last_seen, restarts=excluded.restarts, molts=excluded.molts`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, r := range recs {
+		m := r.Memory
+		if _, err := stmt.ExecContext(ctx, m.Key, m.ID, m.ImageID, m.Image, m.State, m.Health, m.ExitCode,
+			b2i(m.OOMKilled), unix(m.StartedAt), m.Nickname, m.Species, b2i(m.Gone),
+			unix(r.FirstSeen), unix(r.LastSeen), r.Restarts, r.Molts); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// SetNickname stores a user-chosen nickname ("" resets to the automatic one).
+func (s *Store) SetNickname(ctx context.Context, key, nickname string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE fish SET nickname=? WHERE key=?`, nickname, key)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ErrNotFound is returned when a creature doesn't exist.
+var ErrNotFound = fmt.Errorf("not found")
+
+// AddEntries appends journal entries and fills in their IDs.
+func (s *Store) AddEntries(ctx context.Context, entries []tank.Entry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for i := range entries {
+		e := &entries[i]
+		res, err := tx.ExecContext(ctx, `INSERT INTO journal (ts,key,nickname,species,kind,severity,title,detail)
+			VALUES (?,?,?,?,?,?,?,?)`, unix(e.Time), e.Key, e.Nickname, e.Species, e.Kind, e.Severity, e.Title, e.Detail)
+		if err != nil {
+			return err
+		}
+		e.ID, _ = res.LastInsertId()
+	}
+	return tx.Commit()
+}
+
+// JournalQuery filters journal reads.
+type JournalQuery struct {
+	Key      string // only this creature
+	BeforeID int64  // pagination: entries with id < BeforeID
+	Since    time.Time
+	Severity string
+	Limit    int
+}
+
+// Journal returns entries newest first.
+func (s *Store) Journal(ctx context.Context, q JournalQuery) ([]tank.Entry, error) {
+	if q.Limit <= 0 || q.Limit > 500 {
+		q.Limit = 100
+	}
+	where, args := "1=1", []any{}
+	if q.Key != "" {
+		where += " AND key=?"
+		args = append(args, q.Key)
+	}
+	if q.BeforeID > 0 {
+		where += " AND id<?"
+		args = append(args, q.BeforeID)
+	}
+	if !q.Since.IsZero() {
+		where += " AND ts>=?"
+		args = append(args, unix(q.Since))
+	}
+	if q.Severity != "" {
+		where += " AND severity=?"
+		args = append(args, q.Severity)
+	}
+	args = append(args, q.Limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,ts,key,nickname,species,kind,severity,title,detail FROM journal
+		WHERE `+where+` ORDER BY id DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []tank.Entry{}
+	for rows.Next() {
+		var e tank.Entry
+		var ts int64
+		if err := rows.Scan(&e.ID, &ts, &e.Key, &e.Nickname, &e.Species, &e.Kind, &e.Severity, &e.Title, &e.Detail); err != nil {
+			return nil, err
+		}
+		e.Time = fromUnix(ts)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// CountSince counts journal entries of a severity since t.
+func (s *Store) CountSince(ctx context.Context, severity string, t time.Time) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM journal WHERE severity=? AND ts>=?`, severity, unix(t)).Scan(&n)
+	return n, err
+}
+
+// Sample is one per-minute metric point.
+type Sample struct {
+	Time time.Time `json:"t"`
+	CPU  float64   `json:"cpu"`
+	Mem  uint64    `json:"mem"`
+}
+
+// AddSamples records one point per creature, bucketed to the minute
+// (a later write in the same minute replaces the earlier one).
+func (s *Store) AddSamples(ctx context.Context, t time.Time, points map[string]Sample) error {
+	if len(points) == 0 {
+		return nil
+	}
+	bucket := t.Truncate(time.Minute)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO samples (key,ts,cpu,mem) VALUES (?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for k, p := range points {
+		if _, err := stmt.ExecContext(ctx, k, unix(bucket), p.CPU, int64(p.Mem)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Samples returns a creature's points since t, oldest first.
+func (s *Store) Samples(ctx context.Context, key string, since time.Time) ([]Sample, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT ts,cpu,mem FROM samples WHERE key=? AND ts>=? ORDER BY ts`, key, unix(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Sample{}
+	for rows.Next() {
+		var ts, mem int64
+		var p Sample
+		if err := rows.Scan(&ts, &p.CPU, &mem); err != nil {
+			return nil, err
+		}
+		p.Time, p.Mem = fromUnix(ts), uint64(mem)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// Prune deletes samples and journal entries older than the retention windows.
+func (s *Store) Prune(ctx context.Context, now time.Time, sampleKeep, journalKeep time.Duration) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM samples WHERE ts<?`, unix(now.Add(-sampleKeep))); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM journal WHERE ts<?`, unix(now.Add(-journalKeep)))
+	return err
+}
+
+// Meta reads a small key/value setting.
+func (s *Store) Meta(ctx context.Context, k string) (string, error) {
+	var v string
+	err := s.db.QueryRowContext(ctx, `SELECT v FROM meta WHERE k=?`, k).Scan(&v)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return v, err
+}
+
+// SetMeta writes a small key/value setting.
+func (s *Store) SetMeta(ctx context.Context, k, v string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO meta (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, k, v)
+	return err
+}

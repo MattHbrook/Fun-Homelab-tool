@@ -1,0 +1,395 @@
+// Package demo is a pretend Docker daemon. It lets you explore Tidepool (or
+// take screenshots) without giving it any Docker access: a believable homelab
+// whose creatures get busy, catch colds, crash, update and recover.
+package demo
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"sync"
+	"time"
+
+	"github.com/MattHbrook/Fun-Homelab-tool/internal/docker"
+)
+
+type box struct {
+	c         docker.Container
+	health    string // "", healthy, unhealthy, starting
+	baseCPU   float64
+	baseMem   float64 // MB
+	cpuTotal  uint64
+	exitCode  int
+	oom       bool
+	startedAt time.Time
+	restarts  int
+	rx, tx    uint64
+	until     time.Time // when a temporary condition ends
+	lastStat  time.Time
+}
+
+// Source implements docker.Source with simulated containers.
+type Source struct {
+	mu     sync.Mutex
+	boxes  []*box
+	rng    *rand.Rand
+	events chan docker.Event
+	seq    int
+	tick   time.Duration
+}
+
+type spec struct {
+	name, image, project string
+	cpu, mem             float64
+	health               bool
+	state                string
+}
+
+var homelab = []spec{
+	{"plex", "linuxserver/plex:latest", "media", 18, 900, false, "running"},
+	{"jellyfin", "lscr.io/linuxserver/jellyfin:latest", "media", 6, 520, false, "running"},
+	{"sonarr", "lscr.io/linuxserver/sonarr:latest", "arr", 2, 260, false, "running"},
+	{"radarr", "lscr.io/linuxserver/radarr:latest", "arr", 2, 240, false, "running"},
+	{"prowlarr", "lscr.io/linuxserver/prowlarr:latest", "arr", 1, 150, false, "running"},
+	{"qbittorrent", "lscr.io/linuxserver/qbittorrent:latest", "arr", 9, 380, false, "running"},
+	{"immich_server", "ghcr.io/immich-app/immich-server:release", "immich", 4, 700, true, "running"},
+	{"immich_machine_learning", "ghcr.io/immich-app/immich-machine-learning:release", "immich", 3, 1400, true, "running"},
+	{"immich_postgres", "ghcr.io/immich-app/postgres:14", "immich", 1.5, 300, true, "running"},
+	{"immich_redis", "docker.io/valkey/valkey:9", "immich", 0.4, 20, true, "running"},
+	{"homeassistant", "ghcr.io/home-assistant/home-assistant:stable", "home", 5, 620, false, "running"},
+	{"mosquitto", "eclipse-mosquitto:2-alpine", "home", 0.3, 12, false, "running"},
+	{"govee2mqtt", "ghcr.io/wez/govee2mqtt:latest", "home", 0.5, 30, false, "running"},
+	{"music-assistant", "ghcr.io/music-assistant/server:latest", "home", 2, 310, false, "running"},
+	{"cloudflared", "cloudflare/cloudflared:latest", "", 0.8, 35, false, "running"},
+	{"gluetun", "qmcgaw/gluetun:latest", "arr", 1.2, 45, true, "running"},
+	{"uptime-kuma", "louislam/uptime-kuma:latest", "", 1.5, 140, true, "running"},
+	{"dozzle", "amir20/dozzle:latest", "", 0.2, 25, true, "running"},
+	{"audiobookshelf", "ghcr.io/advplyr/audiobookshelf:latest", "", 0.6, 160, false, "running"},
+	{"syncthing", "syncthing/syncthing:latest", "", 1, 90, true, "running"},
+	{"recipes", "vabene1111/recipes:latest", "", 0.4, 210, false, "running"},
+	{"tautulli", "lscr.io/linuxserver/tautulli:latest", "media", 0.7, 110, false, "running"},
+	{"pihole", "pihole/pihole:latest", "", 0.9, 80, true, "running"},
+	{"old-wiki", "requarks/wiki:2", "", 0, 0, false, "exited"},
+	{"nightly-backup", "restic/restic:latest", "", 0, 0, false, "exited"},
+}
+
+// New creates a simulated daemon. tick controls how fast the story moves.
+func New(seed uint64, tick time.Duration) *Source {
+	if tick <= 0 {
+		tick = 4 * time.Second
+	}
+	s := &Source{
+		rng:    rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)),
+		events: make(chan docker.Event, 64),
+		tick:   tick,
+	}
+	now := time.Now()
+	for i, sp := range homelab {
+		b := &box{
+			c: docker.Container{
+				ID:      s.newID(),
+				Names:   []string{"/" + sp.name},
+				Image:   sp.image,
+				ImageID: s.newImageID(),
+				State:   sp.state,
+				Created: now.Add(-time.Duration(i+3) * 24 * time.Hour).Unix(),
+				Labels:  map[string]string{},
+			},
+			baseCPU:   sp.cpu,
+			baseMem:   sp.mem,
+			startedAt: now.Add(-time.Duration(1+s.rng.IntN(400)) * time.Hour),
+		}
+		if sp.project != "" {
+			b.c.Labels["com.docker.compose.project"] = sp.project
+			b.c.Labels["com.docker.compose.service"] = sp.name
+		}
+		if sp.health {
+			b.health = "healthy"
+		}
+		if sp.name == "old-wiki" {
+			b.exitCode = 1
+		}
+		s.boxes = append(s.boxes, b)
+	}
+	return s
+}
+
+func (s *Source) newID() string {
+	s.seq++
+	return fmt.Sprintf("%016x%016x%016x%016x", s.rng.Uint64(), s.rng.Uint64(), s.rng.Uint64(), uint64(s.seq))
+}
+
+func (s *Source) newImageID() string {
+	return fmt.Sprintf("sha256:%016x%016x", s.rng.Uint64(), s.rng.Uint64())
+}
+
+// Run drives the story until ctx is cancelled.
+func (s *Source) Run(ctx context.Context) {
+	t := time.NewTicker(s.tick)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.step()
+		}
+	}
+}
+
+func (s *Source) emit(b *box, action string) {
+	select {
+	case s.events <- docker.Event{Type: "container", Action: action, Actor: struct {
+		ID         string            `json:"ID"`
+		Attributes map[string]string `json:"Attributes"`
+	}{ID: b.c.ID, Attributes: map[string]string{"name": b.c.Name()}}, TimeNano: time.Now().UnixNano()}:
+	default:
+	}
+}
+
+// step advances the simulation: settles temporary conditions and, now and
+// then, starts a new little drama.
+func (s *Source) step() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for _, b := range s.boxes {
+		if b.until.IsZero() || now.Before(b.until) {
+			continue
+		}
+		b.until = time.Time{}
+		switch {
+		case b.c.State == "running" && b.health == "unhealthy":
+			b.health = "healthy"
+			s.emit(b, "health_status: healthy")
+		case b.c.State == "running" && b.health == "starting":
+			b.health = "healthy"
+			s.emit(b, "health_status: healthy")
+		case b.c.State == "exited":
+			b.c.State = "running"
+			b.startedAt = now
+			b.oom = false
+			b.exitCode = 0
+			s.emit(b, "start")
+		case b.c.State == "restarting":
+			b.c.State = "running"
+			b.startedAt = now
+			s.emit(b, "start")
+		}
+	}
+	if s.rng.Float64() > 0.18 {
+		return
+	}
+	// Pick a running, non-busy victim.
+	var cands []*box
+	for _, b := range s.boxes {
+		if b.c.State == "running" && b.until.IsZero() {
+			cands = append(cands, b)
+		}
+	}
+	if len(cands) == 0 {
+		return
+	}
+	b := cands[s.rng.IntN(len(cands))]
+	switch r := s.rng.Float64(); {
+	case r < 0.25 && b.health != "":
+		b.health = "unhealthy"
+		b.until = now.Add(time.Duration(20+s.rng.IntN(40)) * time.Second)
+		s.emit(b, "health_status: unhealthy")
+	case r < 0.45:
+		b.startedAt = now
+		b.restarts++
+		s.emit(b, "restart")
+	case r < 0.6:
+		// Image update: recreate with a new ID and image.
+		b.c.ID = s.newID()
+		b.c.ImageID = s.newImageID()
+		b.startedAt = now
+		if b.health != "" {
+			b.health = "starting"
+			b.until = now.Add(15 * time.Second)
+		}
+		s.emit(b, "create")
+	case r < 0.72:
+		b.c.State = "exited"
+		b.exitCode = 137
+		b.oom = s.rng.IntN(2) == 0
+		b.until = now.Add(time.Duration(15+s.rng.IntN(30)) * time.Second)
+		s.emit(b, "die")
+	case r < 0.8:
+		b.c.State = "restarting"
+		b.until = now.Add(12 * time.Second)
+		s.emit(b, "die")
+	default:
+		// A burst of work: transcode, library scan, ML job...
+		b.until = now.Add(30 * time.Second)
+		b.baseCPU *= 6
+		go func(b *box, base float64) {
+			time.Sleep(30 * time.Second)
+			s.mu.Lock()
+			b.baseCPU = base
+			s.mu.Unlock()
+		}(b, b.baseCPU/6)
+	}
+}
+
+func (b *box) status(now time.Time) string {
+	switch b.c.State {
+	case "running":
+		up := "Up " + humanDur(now.Sub(b.startedAt))
+		switch b.health {
+		case "healthy":
+			return up + " (healthy)"
+		case "unhealthy":
+			return up + " (unhealthy)"
+		case "starting":
+			return up + " (health: starting)"
+		}
+		return up
+	case "exited":
+		return fmt.Sprintf("Exited (%d) %s ago", b.exitCode, humanDur(time.Hour))
+	case "restarting":
+		return fmt.Sprintf("Restarting (%d) 1 second ago", b.exitCode)
+	}
+	return b.c.State
+}
+
+func humanDur(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "a few seconds"
+	case d < time.Hour:
+		return fmt.Sprintf("%d minutes", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d hours", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d days", int(d.Hours()/24))
+}
+
+// List implements docker.Source.
+func (s *Source) List(context.Context) ([]docker.Container, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	out := make([]docker.Container, 0, len(s.boxes))
+	for _, b := range s.boxes {
+		c := b.c
+		c.Status = b.status(now)
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func (s *Source) find(id string) *box {
+	for _, b := range s.boxes {
+		if b.c.ID == id {
+			return b
+		}
+	}
+	return nil
+}
+
+// Inspect implements docker.Source.
+func (s *Source) Inspect(_ context.Context, id string) (docker.Inspect, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.find(id)
+	if b == nil {
+		return docker.Inspect{}, fmt.Errorf("no such container: %s", id)
+	}
+	var in docker.Inspect
+	in.ID = b.c.ID
+	in.RestartCount = b.restarts
+	in.State.Status = b.c.State
+	in.State.Running = b.c.State == "running"
+	in.State.Restarting = b.c.State == "restarting"
+	in.State.ExitCode = b.exitCode
+	in.State.OOMKilled = b.oom
+	in.State.StartedAt = b.startedAt.UTC().Format(time.RFC3339Nano)
+	if b.health != "" {
+		in.State.Health = &struct {
+			Status        string `json:"Status"`
+			FailingStreak int    `json:"FailingStreak"`
+		}{Status: b.health}
+	}
+	return in, nil
+}
+
+// Stats implements docker.Source. CPU counters advance according to each
+// container's base load plus a gentle, per-container wobble.
+func (s *Source) Stats(_ context.Context, id string) (docker.Stats, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.find(id)
+	if b == nil || b.c.State != "running" {
+		return docker.Stats{}, fmt.Errorf("not running")
+	}
+	now := time.Now()
+	const ncpu = 4
+	t := float64(now.UnixMilli()) / 1000
+	phase := float64(len(b.c.Names[0]))
+	wobble := 0.6 + 0.4*math.Sin(t/7+phase) + 0.3*s.rng.Float64()
+	cpu := b.baseCPU * wobble // percent of one core
+	// System CPU time is wall-clock time × cores; container usage advances
+	// by its simulated load over the time since its last sample.
+	dt := time.Second
+	if !b.lastStat.IsZero() {
+		dt = now.Sub(b.lastStat)
+	}
+	b.lastStat = now
+	sys := uint64(now.UnixNano()) * ncpu
+	b.cpuTotal += uint64(cpu / 100 * float64(dt))
+	mem := b.baseMem * (0.92 + 0.08*math.Sin(t/30+phase)) * 1024 * 1024
+	b.rx += uint64((b.baseCPU + 1) * 9000 * (0.5 + s.rng.Float64()))
+	b.tx += uint64((b.baseCPU + 1) * 4000 * (0.5 + s.rng.Float64()))
+
+	var st docker.Stats
+	st.Read = now
+	st.CPUStats.CPUUsage.TotalUsage = b.cpuTotal
+	st.CPUStats.SystemUsage = sys
+	st.CPUStats.OnlineCPUs = ncpu
+	st.MemoryStats.Usage = uint64(mem)
+	st.MemoryStats.Limit = 16 << 30
+	st.PidsStats.Current = uint64(5 + len(b.c.Image)%40)
+	st.Networks = map[string]struct {
+		RxBytes uint64 `json:"rx_bytes"`
+		TxBytes uint64 `json:"tx_bytes"`
+	}{"eth0": {RxBytes: b.rx, TxBytes: b.tx}}
+	return st, nil
+}
+
+// Info implements docker.Source.
+func (s *Source) Info(context.Context) (docker.Info, error) {
+	return docker.Info{
+		Name: "demo-nas", NCPU: 4, MemTotal: 16 << 30, ServerVersion: "29.0.0-demo",
+		OperatingSystem: "Tidepool demo reef", Architecture: "x86_64",
+	}, nil
+}
+
+// Ping implements docker.Source.
+func (s *Source) Ping(context.Context) error { return nil }
+
+// Events implements docker.Source.
+func (s *Source) Events(ctx context.Context) (<-chan docker.Event, <-chan error) {
+	out := make(chan docker.Event)
+	errs := make(chan error, 1)
+	go func() {
+		defer close(out)
+		for {
+			select {
+			case <-ctx.Done():
+				errs <- ctx.Err()
+				return
+			case ev := <-s.events:
+				select {
+				case out <- ev:
+				case <-ctx.Done():
+					errs <- ctx.Err()
+					return
+				}
+			}
+		}
+	}()
+	return out, errs
+}
