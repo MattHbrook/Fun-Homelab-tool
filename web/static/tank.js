@@ -1,5 +1,6 @@
 // tank.js — the living aquarium scene.
 import { drawCreature, RADIUS, palette } from './creatures.js';
+import { Seasonal } from './seasons.js';
 
 const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -48,6 +49,7 @@ export class Tank {
     this.bg = document.createElement('canvas');
     this.bgKey = '';
     this.running = false;
+    this.seasonal = new Seasonal(this);
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -163,6 +165,7 @@ export class Tank {
   setNet(rate) { this.netRate = rate || 0; }
   setLabels(on) { this.labels = on; }
   setTheme(t) { this.theme = t; this.bgKey = ''; }
+  setSeason(name) { this.seasonal.set(name); }
   setHighlight(keys) { this.highlight = keys && keys.size ? keys : null; }
   select(key) { this.selected = key; }
 
@@ -255,6 +258,7 @@ export class Tank {
   stop() { this.running = false; }
 
   update(dt) {
+    this.seasonal.update(dt);
     const { W, H, floorY } = this;
     const ents = [...this.entities.values()];
     const swimmers = ents.filter(e => e.data && !e.leaving);
@@ -606,6 +610,7 @@ export class Tank {
 
     this.drawRays(ctx);
     this.drawPlants(ctx, false);
+    this.seasonal.drawBack(ctx);
 
     // marine snow
     const murk = clamp((100 - (this.mood.score ?? 100)) / 100, 0, 1);
@@ -629,6 +634,7 @@ export class Tank {
     for (const e of ents) this.drawEntity(ctx, e, hl);
 
     this.drawBubbles(ctx);
+    this.seasonal.drawFront(ctx);
     this.drawPlants(ctx, true);
     this.drawEffects(ctx);
 

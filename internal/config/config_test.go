@@ -14,7 +14,7 @@ func TestDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Listen != ":8765" || c.DataDir != "/data" || c.PollInterval != 5*time.Second ||
-		!c.ShowStopped || c.Demo || c.NotifyFormat != "json" || len(c.Hide) != 0 ||
+		!c.ShowStopped || !c.Seasons || c.Demo || c.NotifyFormat != "json" || len(c.Hide) != 0 ||
 		c.SampleRetention != 7*24*time.Hour {
 		t.Errorf("unexpected defaults: %+v", c)
 	}
@@ -30,6 +30,7 @@ func TestOverrides(t *testing.T) {
 		"TIDEPOOL_HISTORY_RETENTION": "3d",
 		"TIDEPOOL_STATS_INTERVAL":    "30s",
 		"TIDEPOOL_SHOW_STOPPED":      "false",
+		"TIDEPOOL_SEASONS":           "false",
 		"TIDEPOOL_NOTIFY_FORMAT":     "NTFY",
 		"TIDEPOOL_AUTH_USER":         "me",
 		"TIDEPOOL_AUTH_PASSWORD":     "pw",
@@ -38,7 +39,7 @@ func TestOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.Demo || c.ShowStopped || c.StatsInterval != 30*time.Second || c.SampleRetention != 72*time.Hour {
+	if !c.Demo || c.ShowStopped || c.Seasons || c.StatsInterval != 30*time.Second || c.SampleRetention != 72*time.Hour {
 		t.Errorf("overrides not applied: %+v", c)
 	}
 	if strings.Join(c.Hide, "|") != "buildx_*|tidepool*" {

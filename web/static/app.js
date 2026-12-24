@@ -1,6 +1,7 @@
 // app.js — Tidepool UI controller: data, panels, the creature card, toasts.
 import { Tank, fmtBytes } from './tank.js';
 import { drawCreature, speciesBadge } from './creatures.js';
+import { seasonFor, SEASONS, SEASON_TEXT } from './seasons.js';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -109,6 +110,24 @@ const tank = new Tank($('#tank'), {
 tank.setLabels(state.labels);
 tank.setTheme(state.theme);
 tank.start();
+
+// ---------- settings and seasons ----------
+let aboutPromise = null;
+const loadAbout = () => (aboutPromise ||= fetch('api/about').then(r => r.json()).catch(() => ({})));
+
+// `?season=winter` previews a season; `?season=none` turns them off.
+const seasonParam = new URLSearchParams(location.search).get('season');
+function currentSeason(settings) {
+  if (seasonParam) return SEASONS.includes(seasonParam) ? seasonParam : null;
+  if (settings && settings.seasons === false) return null;
+  return seasonFor(new Date());
+}
+async function applySeason() {
+  const a = await loadAbout();
+  tank.setSeason(currentSeason(a.settings));
+}
+applySeason();
+setInterval(applySeason, 10 * 60 * 1000);
 
 // ---------- data flow ----------
 function applySnapshot(snap) {
@@ -410,9 +429,7 @@ function renderRecords() {
 // ---------- guide ----------
 let about = null;
 async function renderGuide() {
-  if (!about) {
-    try { about = await (await fetch('api/about')).json(); } catch { about = {}; }
-  }
+  if (!about) about = await loadAbout();
   const s = state.snap;
   const legend = el('div', { class: 'legend' }, Object.keys(ROLE).map((k, i) => el('div', { class: 'sp' },
     badge({ species: k, hue: (i * 47 + 170) % 360 }), el('div', {}, el('b', { text: k }), el('span', { text: SPECIES_BLURB[k] })))));
@@ -436,7 +453,10 @@ async function renderGuide() {
       el('li', {}, 'Keys: ', el('kbd', { text: 'J' }), ' journal, ', el('kbd', { text: 'C' }), ' creatures, ', el('kbd', { text: 'R' }), ' records, ',
         el('kbd', { text: 'L' }), ' name tags, ', el('kbd', { text: 'F' }), ' fullscreen, ', el('kbd', { text: '/' }), ' search, ', el('kbd', { text: 'Esc' }), ' close.'),
       el('li', {}, 'Add ', el('code', { text: '?kiosk' }), ' to the URL for a wall tablet: no buttons, a clock, auto-hiding chrome.'),
-      el('li', {}, 'Search understands ', el('code', { text: 'is:sick' }), ', ', el('code', { text: 'species:crab' }), ', ', el('code', { text: 'project:immich' }), '.')),
+      el('li', {}, 'Search understands ', el('code', { text: 'is:sick' }), ', ', el('code', { text: 'species:crab' }), ', ', el('code', { text: 'project:immich' }), '.'),
+      el('li', {}, 'The reef dresses up in late October, December, New Year and mid-February. Preview with ',
+        el('code', { text: '?season=winter' }), ' (or halloween, newyear, valentine, none).',
+        tank.seasonal.name ? ' ' + SEASON_TEXT[tank.seasonal.name] : '')),
     el('h3', { text: 'Home Assistant' }),
     el('p', { class: 'muted', text: 'A REST sensor for tank mood (the rgb attribute is handy for a light):' }),
     el('pre', { class: 'snippet', text: ha }),

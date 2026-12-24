@@ -146,7 +146,7 @@ func run() error {
 			"tankName": cfg.TankName, "demo": cfg.Demo, "pollInterval": cfg.PollInterval.String(),
 			"statsInterval": cfg.StatsInterval.String(), "showStopped": cfg.ShowStopped,
 			"hide": cfg.Hide, "notifications": n != nil, "auth": cfg.BasicAuthUser != "",
-			"historyRetention": cfg.SampleRetention.String(),
+			"historyRetention": cfg.SampleRetention.String(), "seasons": cfg.Seasons,
 		},
 	}
 	httpSrv := &http.Server{

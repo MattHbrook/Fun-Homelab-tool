@@ -210,6 +210,7 @@ Compose passes them to the container.
 | `TIDEPOOL_NOTIFY_EVENTS` | `sick,died,overate,frantic` | Journal kinds to send, or `all`. |
 | `TIDEPOOL_NOTIFY_COOLDOWN` | `15m` | Minimum gap between repeats for the same creature and kind. |
 | `TIDEPOOL_BASE_URL` | *(none)* | Public URL, used for click-through links in notifications. |
+| `TIDEPOOL_SEASONS` | `true` | Seasonal scenery: snow and a tree in December, fireworks at New Year, a pumpkin in late October, heart bubbles in mid-February. Follows the viewer's clock; preview with `?season=winter`. |
 | `TIDEPOOL_DEMO` | `false` | Simulated homelab, no Docker needed. Uses a separate database file. |
 | `TIDEPOOL_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `TIDEPOOL_LISTEN` | `:8765` | Listen address inside the container. |

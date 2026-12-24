@@ -32,6 +32,7 @@ type Config struct {
 	TZ               string
 	LogLevel         string
 	BaseURL          string // public URL, used in notification links
+	Seasons          bool   // seasonal decorations in the UI
 }
 
 // Getenv abstracts os.Getenv for tests.
@@ -123,6 +124,7 @@ func Load(get Getenv) (Config, error) {
 		TZ:               str("TZ", ""),
 		LogLevel:         strings.ToLower(str("TIDEPOOL_LOG_LEVEL", "info")),
 		BaseURL:          strings.TrimRight(str("TIDEPOOL_BASE_URL", ""), "/"),
+		Seasons:          boolean("TIDEPOOL_SEASONS", true),
 	}
 	if c.NotifyFormat != "json" && c.NotifyFormat != "ntfy" {
 		errs = append(errs, fmt.Sprintf("TIDEPOOL_NOTIFY_FORMAT: must be json or ntfy, got %q", c.NotifyFormat))
