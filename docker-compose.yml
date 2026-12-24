@@ -1,7 +1,8 @@
 # Tidepool: your homelab as a living aquarium.
 #
 #   cp .env.example .env      # optional: tweak settings
-#   docker compose up -d --build
+#   docker compose pull       # fetch the published image from GHCR
+#   docker compose up -d      # (builds from source instead if it couldn't pull)
 #   open http://<nas-ip>:8765
 #
 # Two containers on a private network. Only the web UI port is published.
@@ -12,11 +13,12 @@ name: fun-homelab-tool
 
 services:
   tidepool:
+    image: ${TIDEPOOL_IMAGE:-ghcr.io/matthbrook/tidepool}:${TIDEPOOL_TAG:-latest}
+    # Fallback: `docker compose up -d --build` builds this from source instead.
     build:
       context: .
       args:
-        VERSION: "1.0.0"
-    image: tidepool:1.0.0
+        VERSION: local
     container_name: tidepool
     restart: unless-stopped
     depends_on:

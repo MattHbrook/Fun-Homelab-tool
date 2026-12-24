@@ -92,51 +92,71 @@ for amd64 and arm64.
 The NAS already has ports 2375, 3001, 5055, 7171, 7878, 8000, 8001, 8080, 8181,
 8888, 8989, 9696 and 9898 in use, so Tidepool uses **8765**.
 
-### Option A: build on the NAS (simplest)
+### Option A: pull the published image (recommended)
 
-SSH into the NAS, then:
+CI publishes a multi-arch image (amd64 + arm64) to GitHub's container registry:
 
-```bash
-cd /volume1/docker   # or wherever you keep compose projects
-git clone https://github.com/MattHbrook/Fun-Homelab-tool.git tidepool
-cd tidepool
-cp .env.example .env   # optional: set TIDEPOOL_TANK_NAME, TZ, notifications...
-docker compose up -d --build
-```
+| Tag | What it is |
+|---|---|
+| `ghcr.io/matthbrook/tidepool:latest` | the newest release (`v*` tag) |
+| `ghcr.io/matthbrook/tidepool:1.0.0`, `:1.0` | a specific release |
+| `ghcr.io/matthbrook/tidepool:edge` | whatever is on `main` |
 
-The repo is private, so `git clone` needs your GitHub credentials (a personal access
-token as the password, or `gh auth login` if the GitHub CLI is on the NAS). If you'd
-rather not put credentials on the NAS, use option B.
-
-Open **http://&lt;nas-ip&gt;:8765**.
-
-### Option B: build on the Mac, copy the image over
-
-On the Mac, from this repo:
+The NAS only needs `docker-compose.yml` (and optionally `.env`), not the source.
+From the Mac, in this repo:
 
 ```bash
-docker buildx build --platform linux/amd64 --build-arg VERSION=1.0.0 -t tidepool:1.0.0 --output type=docker,dest=tidepool-1.0.0.tar .
+ssh <you>@<nas-ip> mkdir -p /volume1/docker/fun-homelab-tool
 ```
 
 ```bash
-ssh <you>@<nas-ip> mkdir -p /volume1/docker/tidepool
-```
-
-```bash
-scp tidepool-1.0.0.tar docker-compose.yml .env.example <you>@<nas-ip>:/volume1/docker/tidepool/
+scp docker-compose.yml .env.example <you>@<nas-ip>:/volume1/docker/fun-homelab-tool/
 ```
 
 Then on the NAS:
 
 ```bash
-cd /volume1/docker/tidepool && docker load -i tidepool-1.0.0.tar && cp .env.example .env
+cd /volume1/docker/fun-homelab-tool && cp -n .env.example .env
 ```
 
 ```bash
-docker compose up -d --no-build
+docker compose pull && docker compose up -d
 ```
 
-Compose finds `tidepool:1.0.0` locally and doesn't need the source.
+Open **http://&lt;nas-ip&gt;:8765**.
+
+**If the package is private** (GHCR packages from a private repo start out private),
+the NAS has to log in once before `pull` works. Create a classic personal access
+token with only the `read:packages` scope, then on the NAS:
+
+```bash
+docker login ghcr.io -u <github-username>
+```
+
+Paste the token as the password. Docker keeps it in `~/.docker/config.json` on the
+NAS; nothing goes in this repo. If you make the package public instead (GitHub →
+your profile → Packages → tidepool → Package settings), no login is needed.
+
+If `pull` can't reach the image, `docker compose up -d` falls back to building from
+source, which only works when the source is in the folder (option B).
+
+### Option B: build from source on the NAS
+
+```bash
+cd /volume1/docker   # or wherever you keep compose projects
+git clone https://github.com/MattHbrook/Fun-Homelab-tool.git fun-homelab-tool
+cd fun-homelab-tool
+cp .env.example .env   # optional: set TIDEPOOL_TANK_NAME, TZ, notifications...
+docker compose up -d --build
+```
+
+The repo is private, so `git clone` needs your GitHub credentials (a personal access
+token as the password, or `gh auth login` if the GitHub CLI is on the NAS). Without
+git on the NAS, copy a snapshot over SSH from the Mac instead:
+
+```bash
+git archive HEAD | ssh <you>@<nas-ip> 'mkdir -p /volume1/docker/fun-homelab-tool && tar -x -C /volume1/docker/fun-homelab-tool'
+```
 
 ### Option C: UGREEN's Docker app (Projects)
 
@@ -146,9 +166,14 @@ or B, and paste `docker-compose.yml`. It's a normal Compose project named
 
 ### Updating
 
+With the published image (option A):
+
 ```bash
-cd /volume1/docker/tidepool && git pull && docker compose up -d --build
+cd /volume1/docker/fun-homelab-tool && docker compose pull && docker compose up -d
 ```
+
+To stay on a version or follow `main`, set `TIDEPOOL_TAG` in `.env` (`1.0.0`,
+`edge`, ...). Built from source (option B): `git pull && docker compose up -d --build`.
 
 Your journal, nicknames and history live in the `fun-homelab-tool_tidepool-data`
 volume and survive updates. Tidepool will even journal its own molt.
@@ -168,6 +193,8 @@ Compose passes them to the container.
 | Variable | Default | What it does |
 |---|---|---|
 | `TIDEPOOL_PORT` | `8765` | Port published on the NAS (Compose only). |
+| `TIDEPOOL_TAG` | `latest` | Image tag to run: a release like `1.0.0`, `latest`, or `edge` (Compose only). |
+| `TIDEPOOL_IMAGE` | `ghcr.io/matthbrook/tidepool` | Image to run, if you publish your own (Compose only). |
 | `TZ` | `America/Chicago` | Time zone for logs. The UI uses your browser's clock for day/night. |
 | `TIDEPOOL_TANK_NAME` | `Tidepool` | Name in the top bar and browser tab. |
 | `TIDEPOOL_HIDE` | *(none)* | Comma-separated name globs to leave out, e.g. `buildx_*,*-tmp`. |
