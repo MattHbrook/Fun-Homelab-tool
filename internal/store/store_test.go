@@ -100,12 +100,14 @@ func TestJournalPagingAndFilters(t *testing.T) {
 	if n != 3 { // i = 3, 6, 9
 		t.Errorf("CountSince = %d", n)
 	}
-	if err := s.Prune(ctx, time.Now(), time.Hour, time.Hour); err != nil {
+	// Prune at a fixed instant: the cutoff is base+60min, so the entry at
+	// exactly +60min survives (the cutoff is exclusive) along with +70..+90.
+	if err := s.Prune(ctx, base.Add(2*time.Hour), time.Hour, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	left, _ := s.Journal(ctx, JournalQuery{})
-	if len(left) != 3 { // entries at +70..+90 min are newer than an hour ago; +60 sits on the boundary
-		t.Errorf("prune left %d entries", len(left))
+	if len(left) != 4 {
+		t.Errorf("prune left %d entries, want 4", len(left))
 	}
 }
 

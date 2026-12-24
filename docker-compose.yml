@@ -1,0 +1,78 @@
+# Tidepool: your homelab as a living aquarium.
+#
+#   cp .env.example .env      # optional: tweak settings
+#   docker compose up -d --build
+#   open http://<nas-ip>:8765
+#
+# Two containers on a private network. Only the web UI port is published.
+# Tidepool never touches the Docker socket itself: it asks a socket proxy
+# that only allows read-only (GET) calls for containers, events and info.
+
+name: fun-homelab-tool
+
+services:
+  tidepool:
+    build:
+      context: .
+      args:
+        VERSION: "1.0.0"
+    image: tidepool:1.0.0
+    container_name: tidepool
+    restart: unless-stopped
+    depends_on:
+      - socket-proxy
+    ports:
+      - "${TIDEPOOL_PORT:-8765}:8765"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DOCKER_HOST: tcp://socket-proxy:2375
+      TZ: ${TZ:-America/Chicago}
+    volumes:
+      - tidepool-data:/data
+    networks:
+      - frontend
+      - backend
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    labels:
+      tidepool.species: puffer
+      tidepool.nickname: Tidepool Itself
+
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:3.4
+    container_name: tidepool-socket-proxy
+    restart: unless-stopped
+    environment:
+      # Read-only: only these API sections answer, and only GET/HEAD.
+      CONTAINERS: 1
+      EVENTS: 1
+      INFO: 1
+      PING: 1
+      VERSION: 1
+      POST: 0
+      LOG_LEVEL: warning
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - backend
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    labels:
+      tidepool.species: jellyfish
+      tidepool.nickname: The Gatekeeper
+
+volumes:
+  tidepool-data:
+
+networks:
+  frontend:
+  backend:
+    internal: true  # no route in or out except between these two services

@@ -1,0 +1,10 @@
+.git
+.github
+data
+docs
+*.db
+*.db-*
+.env
+README.md
+docker-compose*.yml
+Dockerfile
