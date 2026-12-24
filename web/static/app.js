@@ -2,6 +2,7 @@
 import { Tank, fmtBytes } from './tank.js';
 import { drawCreature, speciesBadge } from './creatures.js';
 import { seasonFor, SEASONS, SEASON_TEXT } from './seasons.js';
+import { Ambience } from './sound.js';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -106,6 +107,7 @@ function badge(f, size) {
 const tank = new Tank($('#tank'), {
   onSelect: key => openCard(key),
   onHover: () => {},
+  onFeed: () => sound.plop(),
 });
 tank.setLabels(state.labels);
 tank.setTheme(state.theme);
@@ -224,6 +226,7 @@ document.addEventListener('visibilitychange', () => {
 function onEntries(entries) {
   for (const e of entries) {
     if (e.key) tank.react(e.key, e.kind);
+    sound.event(e.kind);
     if (!state.journalSev || state.journalSev === e.severity) state.journal.unshift(e);
     toast(e);
     if (e.severity === 'bad' && state.tab !== 'journal') state.unseenBad++;
@@ -451,7 +454,7 @@ async function renderGuide() {
       el('li', {}, 'Tap open water to drop food. Hungry creatures come to eat.'),
       el('li', {}, 'Tap a creature to see its stats, history, and to rename it.'),
       el('li', {}, 'Keys: ', el('kbd', { text: 'J' }), ' journal, ', el('kbd', { text: 'C' }), ' creatures, ', el('kbd', { text: 'R' }), ' records, ',
-        el('kbd', { text: 'L' }), ' name tags, ', el('kbd', { text: 'F' }), ' fullscreen, ', el('kbd', { text: '/' }), ' search, ', el('kbd', { text: 'Esc' }), ' close.'),
+        el('kbd', { text: 'L' }), ' name tags, ', el('kbd', { text: 'S' }), ' sound, ', el('kbd', { text: 'F' }), ' fullscreen, ', el('kbd', { text: '/' }), ' search, ', el('kbd', { text: 'Esc' }), ' close.'),
       el('li', {}, 'Add ', el('code', { text: '?kiosk' }), ' to the URL for a wall tablet: no buttons, a clock, auto-hiding chrome.'),
       el('li', {}, 'Search understands ', el('code', { text: 'is:sick' }), ', ', el('code', { text: 'species:crab' }), ', ', el('code', { text: 'project:immich' }), '.'),
       el('li', {}, 'The reef dresses up in late October, December, New Year and mid-February. Preview with ',
@@ -659,6 +662,30 @@ function setTheme(t) {
 $('#btn-theme').addEventListener('click', () => setTheme(THEMES[(THEMES.indexOf(state.theme) + 1) % THEMES.length]));
 setTheme(state.theme);
 
+// Sound is off by default and remembered per browser. Kiosk mode stays silent
+// unless the URL has ?sound. Browsers need a click or tap before audio starts,
+// so a saved "on" waits for the first gesture.
+const sound = new Ambience();
+const SOUND_ON = '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>';
+const SOUND_OFF = '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9l4 6M21 9l-4 6"/></svg>';
+state.sound = state.kiosk ? new URLSearchParams(location.search).has('sound') : store.get('sound', false);
+function setSound(on, initial = false) {
+  state.sound = on;
+  if (!state.kiosk) store.set('sound', on);
+  const b = $('#btn-sound');
+  b.setAttribute('aria-pressed', on);
+  b.title = `Sound: ${on ? 'on' : 'off'} (S)`;
+  b.innerHTML = on ? SOUND_ON : SOUND_OFF;
+  if (initial) return; // wait for a gesture before touching audio
+  if (on) sound.enable(); else sound.disable();
+}
+if (!sound.supported) $('#btn-sound').hidden = true;
+$('#btn-sound').addEventListener('click', () => setSound(!state.sound));
+setSound(state.sound, true);
+const wakeAudio = () => { if (state.sound) sound.enable(); };
+document.addEventListener('pointerdown', wakeAudio, { once: true, capture: true });
+document.addEventListener('keydown', wakeAudio, { once: true, capture: true });
+
 function toggleFull() {
   if (document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen?.().catch(() => {});
@@ -678,6 +705,7 @@ document.addEventListener('keydown', ev => {
   else if (k === 'r') openTab('records');
   else if (k === 'g' || k === '?') openTab('guide');
   else if (k === 'l') setLabels(!state.labels);
+  else if (k === 's') setSound(!state.sound);
   else if (k === 'f') toggleFull();
   else if (k === '/') { ev.preventDefault(); if (state.tab !== 'creatures') openTab('creatures'); $('#search').focus(); }
 });

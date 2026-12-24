@@ -75,6 +75,13 @@ the sand). The water turned murky because the tank's mood dropped.
   for fun. Nothing happens to your containers.)
 - **Kiosk mode** for a wall tablet: `http://nas:8765/?kiosk` hides the buttons,
   shows a clock, and fades the chrome after a few seconds.
+- **Sound** (off by default, speaker button or `S`): soft underwater ambience
+  generated in the browser, a bubble when something hatches or comes back, a low
+  tone when something dies, a plop when you feed. Kiosk mode stays silent unless
+  the URL has `?sound` (`?kiosk&sound`); browsers start audio after the first tap.
+- **Seasons**: snow and a little tree in December, fireworks at New Year, a
+  pumpkin in late October, heart bubbles in mid-February. Preview any of them with
+  `?season=winter` (or `newyear`, `halloween`, `valentine`, `none`).
 - **Notifications** (optional): POST to a Home Assistant webhook, ntfy, or any
   JSON endpoint when a creature gets sick, dies, is OOM-killed or starts thrashing.
   Rate-limited per creature.

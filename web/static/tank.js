@@ -30,6 +30,7 @@ export class Tank {
     this.ctx = canvas.getContext('2d');
     this.onSelect = opts.onSelect || (() => {});
     this.onHover = opts.onHover || (() => {});
+    this.onFeed = opts.onFeed || (() => {});
     this.entities = new Map();
     this.bubbles = [];
     this.motes = [];
@@ -233,6 +234,7 @@ export class Tank {
       this.onSelect(e.key);
     } else if (p.y < this.floorY) {
       this.dropFood(p.x, p.y);
+      this.onFeed(p.x, p.y);
     }
   }
 
