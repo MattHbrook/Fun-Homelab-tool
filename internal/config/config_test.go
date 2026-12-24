@@ -100,3 +100,14 @@ func TestHosts(t *testing.T) {
 		}
 	}
 }
+
+func TestHATokenCleaning(t *testing.T) {
+	c, err := Load(env(map[string]string{"TIDEPOOL_HA_URL": "http://ha:8123", "TIDEPOOL_HA_TOKEN": " eyJabc.def\r\n"}))
+	if err != nil || c.HAToken != "eyJabc.def" {
+		t.Fatalf("%q %v", c.HAToken, err)
+	}
+	_, err = Load(env(map[string]string{"TIDEPOOL_HA_URL": "http://ha:8123", "TIDEPOOL_HA_TOKEN": "\x1b[DeyJabc.def"}))
+	if err == nil || !strings.Contains(err.Error(), "hidden") || strings.Contains(err.Error(), "eyJ") {
+		t.Fatalf("want a hidden-characters error without the token, got %v", err)
+	}
+}

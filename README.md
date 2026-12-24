@@ -313,6 +313,13 @@ small shell in the corner shows the track, artist and speaker.
 
 3. `docker compose up -d`.
 
+Or, from a Mac with SSH access to the NAS, run `scripts/set-ha-token.sh`: it asks
+for the token with typing hidden, sends it to the NAS `.env` over SSH (never on a
+command line), turns on the music lines that are there, makes `.env` readable
+only by you and restarts Tidepool. Set `TIDEPOOL_SSH_HOST` and `TIDEPOOL_DIR` if
+yours differ from the defaults at the top of the script. Stray characters from
+the paste, such as a line break or an arrow key, are removed.
+
 Notes:
 
 - Tidepool only reads states (`GET /api/states`). The token stays on the server;

@@ -170,7 +170,7 @@ func Load(get Getenv) (Config, error) {
 		Seasons:          boolean("TIDEPOOL_SEASONS", true),
 		Logs:             boolean("TIDEPOOL_LOGS", false),
 		HAURL:            strings.TrimRight(str("TIDEPOOL_HA_URL", ""), "/"),
-		HAToken:          str("TIDEPOOL_HA_TOKEN", ""),
+		HAToken:          strings.TrimSpace(str("TIDEPOOL_HA_TOKEN", "")),
 		HAPlayers:        list("TIDEPOOL_HA_PLAYERS", ""),
 		HADecor:          list("TIDEPOOL_HA_DECOR", ""),
 		HAPoll:           dur("TIDEPOOL_HA_POLL", 5*time.Second),
@@ -183,6 +183,11 @@ func Load(get Getenv) (Config, error) {
 	}
 	if (c.BasicAuthUser == "") != (c.BasicAuthPass == "") {
 		errs = append(errs, "TIDEPOOL_AUTH_USER and TIDEPOOL_AUTH_PASSWORD must be set together")
+	}
+	if strings.IndexFunc(c.HAToken, func(r rune) bool { return r < 0x21 || r > 0x7e }) >= 0 {
+		// Usually a stray key press (an arrow key's escape code) pasted along
+		// with it. Never echo the token itself.
+		errs = append(errs, "TIDEPOOL_HA_TOKEN contains hidden or non-ASCII characters; paste it again")
 	}
 	if (c.HAURL == "") != (c.HAToken == "") {
 		errs = append(errs, "TIDEPOOL_HA_URL and TIDEPOOL_HA_TOKEN must be set together")
