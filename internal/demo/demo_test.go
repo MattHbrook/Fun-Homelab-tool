@@ -50,3 +50,13 @@ func TestDemoBehavesLikeADaemon(t *testing.T) {
 		t.Error("the demo story should emit events")
 	}
 }
+
+func TestDemoIDsAreStableAcrossRuns(t *testing.T) {
+	a, _ := New(1, time.Second).List(context.Background())
+	b, _ := New(2, time.Second).List(context.Background())
+	for i := range a {
+		if a[i].ID != b[i].ID || a[i].ImageID != b[i].ImageID {
+			t.Fatalf("%s: IDs differ between runs", a[i].Name())
+		}
+	}
+}

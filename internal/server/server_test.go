@@ -223,7 +223,7 @@ func TestStream(t *testing.T) {
 			break
 		}
 	}
-	if strings.Join(events, ",") != "tank,journal,tank" {
+	if strings.Join(events, ",") != "tank,journal,tank" { // pings only every 20s
 		t.Errorf("events: %v", events)
 	}
 }

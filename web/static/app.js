@@ -1,0 +1,705 @@
+// app.js — Tidepool UI controller: data, panels, the creature card, toasts.
+import { Tank, fmtBytes } from './tank.js';
+import { drawCreature, speciesBadge } from './creatures.js';
+
+const $ = sel => document.querySelector(sel);
+const $$ = sel => [...document.querySelectorAll(sel)];
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') n.className = v;
+    else if (k === 'text') n.textContent = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) n.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return n;
+};
+
+/** replaceChildren that skips null/false children. */
+const put = (node, ...kids) => node.replaceChildren(...kids.flat().filter(k => k != null && k !== false));
+
+const ROLE = {
+  fish: 'App', angelfish: 'Media', crab: 'Database', jellyfish: 'Network', octopus: 'Home automation',
+  puffer: 'Monitoring', seahorse: 'AI / ML', turtle: 'Backup & sync',
+};
+const SPECIES_BLURB = {
+  fish: 'General-purpose apps', angelfish: 'Media servers and the *arr family', crab: 'Databases and caches live on the sand',
+  jellyfish: 'Proxies, tunnels, VPNs, DNS', octopus: 'Home automation: an arm in everything', puffer: 'Monitoring: always watching',
+  seahorse: 'AI and machine learning', turtle: 'Backups and sync: slow and steady',
+};
+const COND_TEXT = {
+  thriving: 'Swimming happily.',
+  busy: 'Working hard: CPU is high, so it zooms around with speed lines.',
+  hatching: 'Just started: its healthcheck is still warming up.',
+  sick: 'Healthcheck failing: it turns green, tilts and sinks.',
+  frantic: 'Stuck in a restart loop: spinning in a panic.',
+  frozen: 'Paused: frozen in a block of ice.',
+  sleeping: 'Stopped cleanly: napping on the sand.',
+  ghost: 'Crashed or killed: floating belly-up near the surface.',
+};
+const COND_ORDER = ['frantic', 'sick', 'ghost', 'busy', 'hatching', 'frozen', 'thriving', 'sleeping'];
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('tidepool.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('tidepool.' + k, JSON.stringify(v)); } catch { /* private mode */ } },
+};
+
+const state = {
+  snap: null,
+  byKey: new Map(),
+  journal: [],
+  journalSev: '',
+  journalDone: false,
+  tab: null,
+  selected: null,
+  detail: null,
+  unseenBad: 0,
+  labels: store.get('labels', window.innerWidth > 720),
+  theme: store.get('theme', 'auto'),
+  kiosk: new URLSearchParams(location.search).has('kiosk'),
+  badgeCache: new Map(),
+};
+
+// ---------- formatting ----------
+function ago(iso) {
+  if (!iso) return '—';
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 0) return 'just now';
+  if (s < 45) return 'just now';
+  if (s < 90) return '1 min ago';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 5400) return '1 hour ago';
+  if (s < 86400) return `${Math.round(s / 3600)} hours ago`;
+  if (s < 172800) return 'yesterday';
+  return `${Math.round(s / 86400)} days ago`;
+}
+function span(iso) {
+  if (!iso) return '—';
+  let s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  const d = Math.floor(s / 86400); s -= d * 86400;
+  const h = Math.floor(s / 3600); s -= h * 3600;
+  const m = Math.floor(s / 60);
+  if (d) return `${d}d ${h}h`;
+  if (h) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+const clock = iso => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const rate = b => `${fmtBytes(b)}/s`;
+const pct = v => `${v < 10 ? v.toFixed(1) : Math.round(v)}%`;
+
+function badge(f, size) {
+  const key = `${f.species}|${f.hue}|${size || 44}`;
+  let c = state.badgeCache.get(key);
+  if (!c) {
+    c = speciesBadge(f.species, f.hue);
+    state.badgeCache.set(key, c);
+  }
+  const copy = c.cloneNode();
+  copy.getContext('2d').drawImage(c, 0, 0);
+  if (size) { copy.style.width = copy.style.height = size + 'px'; }
+  return copy;
+}
+
+// ---------- tank ----------
+const tank = new Tank($('#tank'), {
+  onSelect: key => openCard(key),
+  onHover: () => {},
+});
+tank.setLabels(state.labels);
+tank.setTheme(state.theme);
+tank.start();
+
+// ---------- data flow ----------
+function applySnapshot(snap) {
+  state.snap = snap;
+  state.byKey = new Map(snap.fish.map(f => [f.key, f]));
+  tank.setFish(snap.fish);
+  tank.setMood(snap.mood);
+  tank.setNet(snap.fish.reduce((a, f) => a + (f.netRx || 0) + (f.netTx || 0), 0));
+
+  document.title = `${snap.mood.label} · ${snap.tankName}`;
+  $('#tank-name').textContent = snap.tankName;
+  const h = snap.host || {};
+  $('#host-line').textContent = h.name
+    ? `${h.name} · ${snap.counts.total} creatures · ${h.ncpu || '?'} CPU · ${fmtBytes(h.memTotal)}`
+    : `${snap.counts.total} creatures`;
+  $('#mood-label').textContent = snap.mood.label;
+  $('#mood-score').textContent = snap.fish.length ? snap.mood.score : '';
+  $('#mood-dot').style.background = snap.mood.color;
+  $('#mood').style.setProperty('--mood', snap.mood.color);
+  $('#mood').title = `Water clarity ${snap.mood.score}/100 — ${snap.mood.reasons.join(', ')}`;
+  document.querySelector('meta[name=theme-color]').content = '#06263d';
+
+  renderCensus();
+  renderBanner();
+  if (state.tab === 'creatures') renderCreatures();
+  if (state.tab === 'records') renderRecords();
+  if (state.selected) updateCard();
+}
+
+function renderBanner() {
+  const b = $('#banner');
+  const s = state.snap;
+  if (!state.online) {
+    b.hidden = false; b.className = 'banner';
+    b.textContent = 'Lost connection to Tidepool. Reconnecting…';
+  } else if (s && !s.connected) {
+    b.hidden = false; b.className = 'banner';
+    b.textContent = `Can't reach Docker: ${s.error || 'unknown error'}. Is the socket proxy running?`;
+  } else if (s && s.demo) {
+    b.hidden = false; b.className = 'banner demo';
+    b.textContent = 'Demo mode: pretend creatures. Set TIDEPOOL_DEMO=false to meet your real containers.';
+  } else {
+    b.hidden = true;
+  }
+}
+
+function renderCensus() {
+  const s = state.snap;
+  const c = s.counts;
+  const mk = (n, label, color, filter) => n ? el('button', { onclick: () => { openTab('creatures'); $('#search').value = filter; renderCreatures(); } },
+    el('span', { class: 'dot', style: `background:${color}` }), el('b', { text: n }), ' ', label) : null;
+  const cpu = s.cpuTotal || 0;
+  const ncpu = (s.host && s.host.ncpu) || 1;
+  put($('#census'), ...[
+    mk(c.running, 'swimming', '#4ade80', 'is:running'),
+    mk(c.sick, 'sick', '#a3e635', 'is:sick'),
+    mk(c.ghosts, c.ghosts === 1 ? 'ghost' : 'ghosts', '#e2e8f0', 'is:ghost'),
+    mk(c.sleeping, 'napping', '#94a3b8', 'is:sleeping'),
+    el('span', { class: 'muted', title: 'Total CPU across creatures (100% = one core) and total working-set memory' },
+      `CPU ${pct(cpu / ncpu)} · ${fmtBytes(s.memTotal)}`),
+  ].filter(Boolean));
+}
+
+// ---------- SSE ----------
+// EventSource reconnects by itself most of the time, but not always (a server
+// restart at the wrong moment, a tablet waking from sleep). A watchdog
+// replaces the connection whenever nothing has arrived for a while; the
+// server sends a ping event every 20 s.
+let es, lastMsg = Date.now(), backoff = 1000, retryTimer;
+function connect() {
+  clearTimeout(retryTimer);
+  if (es) es.close();
+  es = new EventSource('api/stream');
+  lastMsg = Date.now();
+  const alive = () => { lastMsg = Date.now(); backoff = 1000; if (!state.online) { state.online = true; renderBanner(); } };
+  es.addEventListener('open', alive);
+  es.addEventListener('ping', alive);
+  es.addEventListener('tank', ev => { alive(); applySnapshot(JSON.parse(ev.data)); });
+  es.addEventListener('journal', ev => { alive(); onEntries(JSON.parse(ev.data)); });
+  es.addEventListener('error', () => {
+    state.online = false;
+    renderBanner();
+    if (es.readyState === EventSource.CLOSED) {
+      retryTimer = setTimeout(connect, backoff);
+      backoff = Math.min(backoff * 2, 30000);
+    }
+  });
+}
+setInterval(() => { if (Date.now() - lastMsg > 50000) connect(); }, 10000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && Date.now() - lastMsg > 25000) connect();
+});
+
+function onEntries(entries) {
+  for (const e of entries) {
+    if (e.key) tank.react(e.key, e.kind);
+    if (!state.journalSev || state.journalSev === e.severity) state.journal.unshift(e);
+    toast(e);
+    if (e.severity === 'bad' && state.tab !== 'journal') state.unseenBad++;
+  }
+  updateJournalBadge();
+  if (state.tab === 'journal') renderJournal();
+  if (state.selected && entries.some(e => e.key === state.selected)) loadDetail(state.selected);
+}
+
+function updateJournalBadge() {
+  const b = $('#journal-badge');
+  b.hidden = !state.unseenBad;
+  b.textContent = state.unseenBad > 9 ? '9+' : state.unseenBad;
+}
+
+// ---------- toasts ----------
+function toast(e) {
+  if (e.kind === 'filled' && state.journal.length > 1) return;
+  const box = $('#toasts');
+  const t = el('div', { class: 'toast', role: 'status', onclick: () => { if (e.key) openCard(e.key); dismiss(t); } },
+    el('i', { class: `sev ${e.severity}` }), el('b', { text: e.title }), el('span', { text: e.detail }));
+  box.prepend(t);
+  while (box.children.length > 4) box.lastChild.remove();
+  setTimeout(() => dismiss(t), e.severity === 'bad' ? 12000 : 6500);
+}
+function dismiss(t) {
+  if (!t.isConnected || t.classList.contains('out')) return;
+  t.classList.add('out');
+  setTimeout(() => t.remove(), 360);
+}
+
+// ---------- drawer ----------
+function openTab(tab) {
+  if (state.kiosk) return;
+  if (state.tab === tab) { closeDrawer(); return; }
+  state.tab = tab;
+  $('#drawer').classList.add('open');
+  $('#drawer').setAttribute('aria-hidden', 'false');
+  $$('.tabs [data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
+  $$('.actions [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  $$('.pane').forEach(p => p.classList.toggle('active', p.dataset.pane === tab));
+  if (tab === 'journal') { state.unseenBad = 0; updateJournalBadge(); renderJournal(); }
+  if (tab === 'creatures') { renderCreatures(); if (window.innerWidth > 720) setTimeout(() => $('#search').focus(), 50); }
+  if (tab === 'records') renderRecords();
+  if (tab === 'guide') renderGuide();
+  if (window.innerWidth <= 720) closeCard();
+}
+function closeDrawer() {
+  state.tab = null;
+  $('#drawer').classList.remove('open');
+  $('#drawer').setAttribute('aria-hidden', 'true');
+  $$('.actions [data-tab]').forEach(b => b.classList.remove('active'));
+  tank.setHighlight(null);
+}
+$$('[data-tab]').forEach(b => b.addEventListener('click', () => {
+  const inTabs = b.closest('.tabs');
+  if (inTabs && state.tab === b.dataset.tab) return;
+  openTab(b.dataset.tab);
+}));
+$('#drawer-close').addEventListener('click', closeDrawer);
+$('#mood').addEventListener('click', () => openTab('guide'));
+
+// ---------- journal ----------
+async function loadJournal(more) {
+  const params = new URLSearchParams({ limit: 60 });
+  if (state.journalSev) params.set('severity', state.journalSev);
+  if (more && state.journal.length) params.set('before', state.journal[state.journal.length - 1].id);
+  const res = await fetch('api/journal?' + params);
+  if (!res.ok) return;
+  const rows = await res.json();
+  state.journal = more ? state.journal.concat(rows) : rows;
+  state.journalDone = rows.length < 60;
+  renderJournal();
+}
+
+function dayLabel(iso) {
+  const d = new Date(iso);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const diff = Math.round((today - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return d.toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
+}
+
+function journalItems(entries, compact) {
+  const out = [];
+  let day = '';
+  for (const e of entries) {
+    if (!compact) {
+      const dl = dayLabel(e.time);
+      if (dl !== day) { day = dl; out.push(el('li', { class: 'day', text: dl })); }
+    }
+    out.push(el('li', {
+      class: 'entry', title: new Date(e.time).toLocaleString(),
+      onclick: () => e.key && state.byKey.has(e.key) && openCard(e.key),
+    },
+    el('i', { class: `sev ${e.severity}` }),
+    el('span', { class: 'title', text: e.title }),
+    el('time', { datetime: e.time, text: compact ? ago(e.time) : clock(e.time) }),
+    el('span', { class: 'detail', text: e.detail })));
+  }
+  if (!out.length) out.push(el('li', { class: 'empty', text: compact ? 'Nothing has happened yet. A quiet life.' : 'The journal is empty. All quiet in the tank.' }));
+  return out;
+}
+
+function renderJournal() {
+  put($('#journal'), ...journalItems(state.journal));
+  $('#journal-more').hidden = state.journalDone;
+}
+$('#journal-more').addEventListener('click', () => loadJournal(true));
+$$('#journal-filters button').forEach(b => b.addEventListener('click', () => {
+  $$('#journal-filters button').forEach(x => x.classList.toggle('on', x === b));
+  state.journalSev = b.dataset.sev;
+  loadJournal(false);
+}));
+
+// ---------- creatures list ----------
+function matches(f, q) {
+  if (!q) return true;
+  return q.split(/\s+/).every(term => {
+    if (term.startsWith('is:')) {
+      const c = term.slice(3);
+      if (c === 'running') return f.state === 'running';
+      return f.condition === c;
+    }
+    if (term.startsWith('species:')) return f.species === term.slice(8);
+    if (term.startsWith('project:')) return (f.project || '') === term.slice(8);
+    const hay = `${f.name} ${f.nickname} ${f.image} ${f.project || ''} ${f.species} ${ROLE[f.species]} ${f.condition}`.toLowerCase();
+    return hay.includes(term);
+  });
+}
+
+function renderCreatures() {
+  if (!state.snap) return;
+  const q = $('#search').value.trim().toLowerCase();
+  const sort = $('#sort').value;
+  let list = state.snap.fish.filter(f => matches(f, q));
+  const by = {
+    name: (a, b) => a.nickname.localeCompare(b.nickname),
+    cpu: (a, b) => b.cpu - a.cpu,
+    mem: (a, b) => b.memBytes - a.memBytes,
+    cond: (a, b) => COND_ORDER.indexOf(a.condition) - COND_ORDER.indexOf(b.condition) || a.name.localeCompare(b.name),
+    species: (a, b) => a.species.localeCompare(b.species) || a.name.localeCompare(b.name),
+  }[sort];
+  list.sort(by);
+  tank.setHighlight(q ? new Set(list.map(f => f.key)) : null);
+  const rows = list.map(f => el('li', { onclick: () => openCard(f.key), tabindex: 0, onkeydown: e => e.key === 'Enter' && openCard(f.key) },
+    badge(f),
+    el('div', { class: 'who' }, el('b', { text: f.nickname }), el('span', { text: `${f.name} · ${ROLE[f.species]}` })),
+    el('div', { class: 'nums' },
+      el('span', { class: `pill ${f.condition}`, text: f.condition }), el('br'),
+      f.state === 'running' ? `${pct(f.cpu)} · ${fmtBytes(f.memBytes)}` : f.status.replace(/ ago$/, ''))));
+  if (!rows.length) rows.push(el('li', { class: 'empty muted', text: 'No creatures match.' }));
+  put($('#creature-list'), ...rows);
+}
+$('#search').addEventListener('input', renderCreatures);
+$('#sort').addEventListener('change', renderCreatures);
+
+// ---------- records ----------
+function renderRecords() {
+  const s = state.snap;
+  if (!s) return;
+  const running = s.fish.filter(f => f.state === 'running');
+  const top = (arr, fn) => arr.length ? arr.reduce((a, b) => (fn(b) > fn(a) ? b : a)) : null;
+  const t = iso => (iso ? new Date(iso).getTime() : NaN);
+  const withStart = running.filter(f => f.startedAt);
+  const awards = [
+    ['Elder', 'Longest uptime', top(withStart, f => -t(f.startedAt)), f => `up ${span(f.startedAt)}`],
+    ['Heavyweight', 'Most memory', top(running, f => f.memBytes), f => fmtBytes(f.memBytes)],
+    ['Zoomies', 'Busiest right now', top(running, f => f.cpu), f => `${pct(f.cpu)} CPU`],
+    ['Chatterbox', 'Most network traffic', top(running, f => f.netRx + f.netTx), f => `${rate(f.netRx + f.netTx)}`],
+    ['Phoenix', 'Most crashes & restarts', top(s.fish.filter(f => f.restarts > 0), f => f.restarts), f => `${f.restarts} incidents`],
+    ['Fashionista', 'Most image updates', top(s.fish.filter(f => f.molts > 0), f => f.molts), f => `${f.molts} molts`],
+    ['Old-timer', 'In the tank longest', top(s.fish.filter(f => f.firstSeen), f => -t(f.firstSeen)), f => `since ${new Date(f.firstSeen).toLocaleDateString()}`],
+    ['Hatchling', 'Newest arrival', top(s.fish.filter(f => f.firstSeen), f => t(f.firstSeen)), f => `arrived ${ago(f.firstSeen)}`],
+  ];
+  const grid = el('div', { class: 'record-grid' }, awards.map(([title, sub, f, val]) => el('div', {
+    class: 'record', onclick: () => f && openCard(f.key), title: sub,
+  }, el('div', { class: 'award', text: title }),
+  f ? el('div', { class: 'who' }, badge(f, 28), el('b', { text: f.nickname })) : el('div', { class: 'who' }, el('b', { class: 'muted', text: 'Nobody yet' })),
+  el('div', { class: 'value', text: f ? val(f) : sub }))));
+
+  const counts = {};
+  for (const f of s.fish) counts[f.species] = (counts[f.species] || 0) + 1;
+  const max = Math.max(1, ...Object.values(counts));
+  const bars = el('div', { class: 'census-bars' }, Object.keys(ROLE).filter(k => counts[k]).sort((a, b) => counts[b] - counts[a]).map(k =>
+    el('div', { class: 'row' }, badge({ species: k, hue: 185 }), el('span', { text: ROLE[k] }),
+      el('div', { class: 'bar' }, el('i', { style: `width:${(counts[k] / max) * 100}%` })), el('b', { text: counts[k] }))));
+
+  const projects = {};
+  for (const f of s.fish) if (f.project) projects[f.project] = (projects[f.project] || 0) + 1;
+  const schools = Object.entries(projects).sort((a, b) => b[1] - a[1]);
+  put($('#records'), 
+    el('h3', { text: 'Hall of fame' }), grid,
+    el('h3', { text: 'Species census' }), bars,
+    schools.length ? el('h3', { text: 'Schools (Compose projects)' }) : null,
+    schools.length ? el('div', { class: 'filters' }, schools.map(([p, n]) => el('button', {
+      onclick: () => { openTab('creatures'); $('#search').value = `project:${p}`; renderCreatures(); },
+    }, `${p} · ${n}`))) : null,
+  );
+}
+
+// ---------- guide ----------
+let about = null;
+async function renderGuide() {
+  if (!about) {
+    try { about = await (await fetch('api/about')).json(); } catch { about = {}; }
+  }
+  const s = state.snap;
+  const legend = el('div', { class: 'legend' }, Object.keys(ROLE).map((k, i) => el('div', { class: 'sp' },
+    badge({ species: k, hue: (i * 47 + 170) % 360 }), el('div', {}, el('b', { text: k }), el('span', { text: SPECIES_BLURB[k] })))));
+  const conds = el('div', { class: 'conds' }, Object.entries(COND_TEXT).map(([k, v]) =>
+    el('div', {}, el('span', { class: `pill ${k}`, text: k }), el('span', { text: v }))));
+  const origin = location.origin + location.pathname.replace(/\/$/, '');
+  const ha = `sensor:\n  - platform: rest\n    name: Tidepool\n    resource: ${origin}/api/ha\n    value_template: "{{ value_json.state }}"\n    json_attributes: [mood, rgb, sick, ghosts, sick_names, last_event]\n    scan_interval: 60`;
+  const set = (about && about.settings) || {};
+  put($('#guide'), 
+    el('h3', { text: 'Water clarity' }),
+    el('p', {}, s ? `${s.mood.label} (${s.mood.score}/100): ${s.mood.reasons.join(', ')}.` : '…',
+      ' Sick, thrashing and crashed creatures cloud the water; so do recent bad events.'),
+    el('h3', { text: 'Species' }), legend,
+    el('p', { class: 'muted' }, 'Size follows memory, swim speed follows CPU, colour follows the Compose project, so a stack swims as a school. Override with labels: ',
+      el('code', { text: 'tidepool.species' }), ', ', el('code', { text: 'tidepool.nickname' }), ', ', el('code', { text: 'tidepool.hue' }), ', ', el('code', { text: 'tidepool.hide' }), '.'),
+    el('h3', { text: 'What the looks mean' }), conds,
+    el('h3', { text: 'Tips' }),
+    el('ul', { class: 'tips' },
+      el('li', {}, 'Tap open water to drop food. Hungry creatures come to eat.'),
+      el('li', {}, 'Tap a creature to see its stats, history, and to rename it.'),
+      el('li', {}, 'Keys: ', el('kbd', { text: 'J' }), ' journal, ', el('kbd', { text: 'C' }), ' creatures, ', el('kbd', { text: 'R' }), ' records, ',
+        el('kbd', { text: 'L' }), ' name tags, ', el('kbd', { text: 'F' }), ' fullscreen, ', el('kbd', { text: '/' }), ' search, ', el('kbd', { text: 'Esc' }), ' close.'),
+      el('li', {}, 'Add ', el('code', { text: '?kiosk' }), ' to the URL for a wall tablet: no buttons, a clock, auto-hiding chrome.'),
+      el('li', {}, 'Search understands ', el('code', { text: 'is:sick' }), ', ', el('code', { text: 'species:crab' }), ', ', el('code', { text: 'project:immich' }), '.')),
+    el('h3', { text: 'Home Assistant' }),
+    el('p', { class: 'muted', text: 'A REST sensor for tank mood (the rgb attribute is handy for a light):' }),
+    el('pre', { class: 'snippet', text: ha }),
+    el('h3', { text: 'This tank' }),
+    el('p', { class: 'muted' },
+      `Version ${about.version || '?'} · polls every ${set.pollInterval || '?'} · stats every ${set.statsInterval || '?'} · history kept ${set.historyRetention || '?'}`,
+      set.notifications ? ' · notifications on' : ' · notifications off',
+      set.hide && set.hide.length ? ` · hiding ${set.hide.join(', ')}` : ''),
+  );
+}
+
+// ---------- creature card ----------
+let portraitRAF = 0;
+function openCard(key) {
+  if (!state.byKey.has(key)) return;
+  state.selected = key;
+  tank.select(key);
+  if (location.hash !== '#fish=' + encodeURIComponent(key)) history.replaceState(null, '', '#fish=' + encodeURIComponent(key));
+  $('#rename-form').hidden = true;
+  $('#card').classList.add('open');
+  $('#card').setAttribute('aria-hidden', 'false');
+  if (window.innerWidth <= 720) closeDrawer();
+  state.detail = null;
+  updateCard();
+  loadDetail(key);
+  startPortrait();
+}
+
+function closeCard() {
+  state.selected = null;
+  tank.select(null);
+  $('#card').classList.remove('open');
+  $('#card').setAttribute('aria-hidden', 'true');
+  cancelAnimationFrame(portraitRAF);
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+}
+$('#card-close').addEventListener('click', closeCard);
+
+async function loadDetail(key) {
+  try {
+    const res = await fetch('api/fish/' + encodeURIComponent(key));
+    if (!res.ok || state.selected !== key) return;
+    state.detail = await res.json();
+    drawSpark();
+    put($('#card-journal'), ...journalItems(state.detail.journal, true));
+  } catch { /* offline; try again on next open */ }
+}
+
+function updateCard() {
+  const f = state.byKey.get(state.selected);
+  if (!f) { closeCard(); return; }
+  $('#card-nick').textContent = f.nickname;
+  $('#card-name').textContent = `${f.name} · ${f.image}`;
+  put($('#card-chips'), 
+    el('span', { class: `pill ${f.condition}`, text: f.condition }),
+    el('span', { class: 'pill', text: `${ROLE[f.species]} · ${f.species}` }),
+    f.project ? el('span', { class: 'pill', text: `school: ${f.project}` }) : null,
+    f.health ? el('span', { class: 'pill', text: `health: ${f.health}` }) : null,
+  );
+  let cond = COND_TEXT[f.condition] || '';
+  if (f.condition === 'ghost') cond += f.oomKilled ? ' Killed for using too much memory.' : ` Exit code ${f.exitCode}.`;
+  $('#card-condition').textContent = `${cond} ${f.status ? '(' + f.status + ')' : ''}`;
+
+  const up = f.state === 'running';
+  const memPct = up && f.memLimit ? Math.min(100, (f.memBytes / f.memLimit) * 100) : 0;
+  const ncpu = (state.snap.host && state.snap.host.ncpu) || 1;
+  const stat = (k, v, meter) => el('div', {}, el('dt', { text: k }), el('dd', { text: v }),
+    meter != null ? el('div', { class: 'meter' }, el('i', { style: `width:${Math.max(1, meter)}%` })) : null);
+  put($('#card-stats'), 
+    stat('CPU', up ? `${pct(f.cpu)}` : '—', up ? Math.min(100, f.cpu / ncpu) : null),
+    stat('Memory', up ? fmtBytes(f.memBytes) : '—', up ? memPct : null),
+    stat('Network in', up ? rate(f.netRx) : '—'),
+    stat('Network out', up ? rate(f.netTx) : '—'),
+    stat('Uptime', up && f.startedAt ? span(f.startedAt) : '—'),
+    stat('Processes', up ? String(f.pids) : '—'),
+    stat('In tank since', f.firstSeen ? new Date(f.firstSeen).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : '—'),
+    stat('Incidents · molts', `${f.restarts} · ${f.molts}`),
+  );
+}
+
+function startPortrait() {
+  cancelAnimationFrame(portraitRAF);
+  const c = $('#portrait');
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  c.width = c.height = 96 * dpr;
+  const ctx = c.getContext('2d');
+  const t0 = performance.now();
+  const frame = now => {
+    const f = state.byKey.get(state.selected);
+    if (!f) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, 96, 96);
+    const t = (now - t0) / 1000;
+    ctx.save();
+    const yOff = f.species === 'jellyfish' ? -12 : f.species === 'octopus' ? -8 : f.species === 'crab' ? 6 : 0;
+    ctx.translate(48, 50 + yOff + Math.sin(t * 1.5) * 2);
+    if (f.condition === 'ghost' && f.species !== 'jellyfish') ctx.rotate(Math.PI);
+    if (f.condition === 'sick') ctx.rotate(0.25);
+    drawCreature(ctx, f.species, 26, {
+      hue: f.hue, pattern: f.pattern, cond: f.condition, t, wagSpeed: 4 + f.speed * 5, puff: f.condition === 'busy' ? 1 : 0, moving: f.speed > 0,
+    });
+    ctx.restore();
+    portraitRAF = requestAnimationFrame(frame);
+  };
+  portraitRAF = requestAnimationFrame(frame);
+}
+
+function drawSpark() {
+  const c = $('#spark');
+  const pts = (state.detail && state.detail.samples) || [];
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = c.clientWidth || 340, H = 90;
+  c.width = W * dpr; c.height = H * dpr;
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (pts.length < 2) {
+    ctx.fillStyle = 'rgba(156,188,207,.8)';
+    ctx.font = '12px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('History appears after a few minutes of watching.', W / 2, H / 2 + 4);
+    return;
+  }
+  const t0 = new Date(pts[0].t).getTime(), t1 = new Date(pts[pts.length - 1].t).getTime();
+  $('#spark-range').textContent = `last ${span(pts[0].t)}`;
+  const x = t => ((new Date(t).getTime() - t0) / Math.max(1, t1 - t0)) * (W - 4) + 2;
+  const line = (vals, color, fill) => {
+    const max = Math.max(...vals) * 1.15 || 1;
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const y = H - 6 - (vals[i] / max) * (H - 14);
+      i ? ctx.lineTo(x(p.t), y) : ctx.moveTo(x(p.t), y);
+    });
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.8;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+    ctx.lineTo(x(pts[pts.length - 1].t), H);
+    ctx.lineTo(x(pts[0].t), H);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    return max / 1.15;
+  };
+  const memMax = line(pts.map(p => p.mem), '#5eead4', 'rgba(94,234,212,.10)');
+  const cpuMax = line(pts.map(p => p.cpu), '#fbbf24', 'rgba(251,191,36,.08)');
+  ctx.fillStyle = 'rgba(200,225,240,.75)';
+  ctx.font = '10.5px ui-sans-serif, system-ui, sans-serif';
+  ctx.fillText(`peak ${pct(cpuMax)} · ${fmtBytes(memMax)}`, 4, 11);
+}
+
+// rename
+$('#card-rename').addEventListener('click', () => {
+  const f = state.byKey.get(state.selected);
+  const form = $('#rename-form');
+  form.hidden = !form.hidden;
+  if (!form.hidden) { $('#rename-input').value = f ? f.nickname : ''; $('#rename-input').select(); $('#rename-input').focus(); }
+});
+$('#rename-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const key = state.selected;
+  const res = await fetch('api/fish/' + encodeURIComponent(key) + '/nickname', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nickname: $('#rename-input').value }),
+  });
+  if (res.ok) {
+    const f = await res.json();
+    state.byKey.set(key, f);
+    $('#rename-form').hidden = true;
+    updateCard();
+  } else {
+    const e = await res.json().catch(() => ({}));
+    toast({ severity: 'warn', title: 'Could not rename', detail: e.error || res.statusText });
+  }
+});
+
+// ---------- controls ----------
+function setLabels(on) {
+  state.labels = on;
+  store.set('labels', on);
+  tank.setLabels(on);
+  $('#btn-labels').setAttribute('aria-pressed', on);
+}
+$('#btn-labels').addEventListener('click', () => setLabels(!state.labels));
+setLabels(state.labels);
+
+const THEMES = ['auto', 'day', 'night'];
+function setTheme(t) {
+  state.theme = t;
+  store.set('theme', t);
+  tank.setTheme(t);
+  const b = $('#btn-theme');
+  b.title = `Light: ${t} (click to change)`;
+  b.innerHTML = t === 'day'
+    ? '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
+    : t === 'night'
+      ? '<svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/></svg>'
+      : '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg>';
+}
+$('#btn-theme').addEventListener('click', () => setTheme(THEMES[(THEMES.indexOf(state.theme) + 1) % THEMES.length]));
+setTheme(state.theme);
+
+function toggleFull() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+}
+$('#btn-full').addEventListener('click', toggleFull);
+
+document.addEventListener('keydown', ev => {
+  if (ev.target.matches('input, select, textarea')) {
+    if (ev.key === 'Escape') ev.target.blur();
+    return;
+  }
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const k = ev.key.toLowerCase();
+  if (k === 'escape') { if (state.selected) closeCard(); else closeDrawer(); }
+  else if (k === 'j') openTab('journal');
+  else if (k === 'c') openTab('creatures');
+  else if (k === 'r') openTab('records');
+  else if (k === 'g' || k === '?') openTab('guide');
+  else if (k === 'l') setLabels(!state.labels);
+  else if (k === 'f') toggleFull();
+  else if (k === '/') { ev.preventDefault(); if (state.tab !== 'creatures') openTab('creatures'); $('#search').focus(); }
+});
+
+// kiosk: no buttons, a clock, chrome hides when idle
+if (state.kiosk) {
+  document.body.classList.add('kiosk');
+  setLabels(store.get('labels', false) && state.labels);
+  const tick = () => { $('#kiosk-clock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
+  tick(); setInterval(tick, 10000);
+}
+let idleTimer;
+function wake() {
+  document.body.classList.remove('idle');
+  clearTimeout(idleTimer);
+  if (state.kiosk) idleTimer = setTimeout(() => { if (!state.selected) document.body.classList.add('idle'); }, 6000);
+}
+['pointermove', 'pointerdown', 'keydown'].forEach(e => document.addEventListener(e, wake, { passive: true }));
+wake();
+
+// deep links (#fish=plex) from notifications
+function fromHash() {
+  const m = location.hash.match(/^#fish=(.+)$/);
+  if (m) openCard(decodeURIComponent(m[1]));
+}
+window.addEventListener('hashchange', fromHash);
+
+// keep relative times fresh
+setInterval(() => {
+  if (state.tab === 'journal') renderJournal();
+  if (state.selected) { updateCard(); }
+}, 30000);
+setInterval(() => { if (state.selected) loadDetail(state.selected); }, 60000);
+window.addEventListener('resize', () => { if (state.selected) drawSpark(); });
+
+// ---------- boot ----------
+(async function boot() {
+  try {
+    const res = await fetch('api/tank');
+    if (res.ok) { state.online = true; applySnapshot(await res.json()); }
+  } catch { state.online = false; renderBanner(); }
+  loadJournal(false);
+  connect();
+  fromHash();
+})();

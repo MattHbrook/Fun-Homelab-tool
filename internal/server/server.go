@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -145,10 +146,10 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-heartbeat.C:
-			if _, err := w.Write([]byte(": ping\n\n")); err != nil {
+			// A real event (not a comment) so the browser's watchdog sees it.
+			if !send("ping", map[string]int64{"t": time.Now().Unix()}) {
 				return
 			}
-			flusher.Flush()
 		case u, ok := <-updates:
 			if !ok {
 				return
@@ -342,6 +343,7 @@ func (s *Server) ha(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) static() http.Handler {
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 	files := http.FileServerFS(s.Static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" || r.URL.Path == "/index.html" || strings.HasSuffix(r.URL.Path, ".webmanifest") {

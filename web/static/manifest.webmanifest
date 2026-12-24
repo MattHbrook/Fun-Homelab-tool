@@ -1,0 +1,10 @@
+{
+  "name": "Tidepool",
+  "short_name": "Tidepool",
+  "description": "Your homelab as a living aquarium",
+  "start_url": "./",
+  "display": "fullscreen",
+  "background_color": "#04182a",
+  "theme_color": "#06263d",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

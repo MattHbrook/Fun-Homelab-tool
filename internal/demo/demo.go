@@ -6,6 +6,7 @@ package demo
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"math"
 	"math/rand/v2"
 	"sync"
@@ -88,10 +89,12 @@ func New(seed uint64, tick time.Duration) *Source {
 	for i, sp := range homelab {
 		b := &box{
 			c: docker.Container{
-				ID:      s.newID(),
+				// Stable IDs, so restarting Tidepool doesn't look like every
+				// container was recreated.
+				ID:      stableID("container:" + sp.name),
 				Names:   []string{"/" + sp.name},
 				Image:   sp.image,
-				ImageID: s.newImageID(),
+				ImageID: "sha256:" + stableID("image:" + sp.image)[:32],
 				State:   sp.state,
 				Created: now.Add(-time.Duration(i+3) * 24 * time.Hour).Unix(),
 				Labels:  map[string]string{},
@@ -113,6 +116,16 @@ func New(seed uint64, tick time.Duration) *Source {
 		s.boxes = append(s.boxes, b)
 	}
 	return s
+}
+
+func stableID(seed string) string {
+	h := fnv.New64a()
+	out := ""
+	for i := 0; i < 4; i++ {
+		_, _ = h.Write([]byte(seed))
+		out += fmt.Sprintf("%016x", h.Sum64())
+	}
+	return out
 }
 
 func (s *Source) newID() string {

@@ -1,1 +1,142 @@
-<!doctype html><title>Tidepool</title>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#06263d">
+  <meta name="description" content="Tidepool: your homelab as a living aquarium">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Tidepool</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <canvas id="tank" aria-label="Aquarium: each creature is a Docker container. Use the Creatures panel for a list." role="img"></canvas>
+
+  <header class="topbar glass" id="topbar">
+    <div class="brand">
+      <img src="icon.svg" alt="" width="30" height="30">
+      <div>
+        <h1 id="tank-name">Tidepool</h1>
+        <p id="host-line" class="muted">connecting…</p>
+      </div>
+    </div>
+    <button class="mood" id="mood" title="Water clarity: how healthy the tank is">
+      <span class="mood-dot" id="mood-dot"></span>
+      <span class="mood-label" id="mood-label">…</span>
+      <span class="mood-score" id="mood-score"></span>
+    </button>
+    <nav class="actions" aria-label="Panels">
+      <button class="icon-btn" data-tab="journal" title="Journal (J)" aria-label="Journal">
+        <svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/><path d="M9 8h6"/></svg>
+        <span class="badge" id="journal-badge" hidden></span>
+      </button>
+      <button class="icon-btn" data-tab="creatures" title="Creatures (C)" aria-label="Creatures">
+        <svg viewBox="0 0 24 24"><path d="M3 12c3-5 9-6 13-3l5-3v12l-5-3c-4 3-10 2-13-3z"/><circle cx="8" cy="11" r="1"/></svg>
+      </button>
+      <button class="icon-btn" data-tab="records" title="Records (R)" aria-label="Records">
+        <svg viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 6h3a3 3 0 0 1-3 4M7 6H4a3 3 0 0 0 3 4"/></svg>
+      </button>
+      <button class="icon-btn" data-tab="guide" title="Field guide (G)" aria-label="Field guide">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></svg>
+      </button>
+      <span class="sep"></span>
+      <button class="icon-btn" id="btn-labels" title="Name tags (L)" aria-label="Toggle name tags" aria-pressed="true">
+        <svg viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg>
+      </button>
+      <button class="icon-btn" id="btn-theme" title="Light: auto" aria-label="Cycle day/night">
+        <svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/></svg>
+      </button>
+      <button class="icon-btn" id="btn-full" title="Fullscreen (F)" aria-label="Fullscreen">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      </button>
+    </nav>
+  </header>
+
+  <div class="banner" id="banner" hidden></div>
+
+  <section class="census glass" id="census" aria-live="polite"></section>
+
+  <aside class="drawer glass" id="drawer" aria-hidden="true">
+    <div class="drawer-head">
+      <div class="tabs" role="tablist">
+        <button role="tab" data-tab="journal">Journal</button>
+        <button role="tab" data-tab="creatures">Creatures</button>
+        <button role="tab" data-tab="records">Records</button>
+        <button role="tab" data-tab="guide">Guide</button>
+      </div>
+      <button class="icon-btn small" id="drawer-close" aria-label="Close panel">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body">
+      <div class="pane" data-pane="journal">
+        <div class="filters" id="journal-filters">
+          <button data-sev="" class="on">All</button>
+          <button data-sev="bad">Trouble</button>
+          <button data-sev="warn">Hiccups</button>
+          <button data-sev="good">Good news</button>
+        </div>
+        <ol class="journal" id="journal"></ol>
+        <button class="more" id="journal-more">Older entries</button>
+      </div>
+      <div class="pane" data-pane="creatures">
+        <div class="list-tools">
+          <input type="search" id="search" placeholder="Find a creature…  ( / )" autocomplete="off" spellcheck="false">
+          <select id="sort" aria-label="Sort by">
+            <option value="name">Name</option>
+            <option value="cpu">CPU</option>
+            <option value="mem">Memory</option>
+            <option value="cond">Condition</option>
+            <option value="species">Species</option>
+          </select>
+        </div>
+        <ul class="creature-list" id="creature-list"></ul>
+      </div>
+      <div class="pane" data-pane="records" id="records"></div>
+      <div class="pane" data-pane="guide" id="guide"></div>
+    </div>
+  </aside>
+
+  <section class="card glass" id="card" aria-hidden="true" aria-live="polite">
+    <button class="icon-btn small card-close" id="card-close" aria-label="Close">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+    <div class="card-head">
+      <canvas id="portrait" width="120" height="120"></canvas>
+      <div class="card-title">
+        <div class="nick-row">
+          <h2 id="card-nick"></h2>
+          <button class="icon-btn tiny" id="card-rename" title="Rename" aria-label="Rename">
+            <svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/></svg>
+          </button>
+        </div>
+        <form id="rename-form" hidden>
+          <input id="rename-input" maxlength="40" placeholder="Leave empty for the automatic name">
+          <button type="submit">Save</button>
+        </form>
+        <p class="mono" id="card-name"></p>
+        <div class="chips" id="card-chips"></div>
+      </div>
+    </div>
+    <p class="condition-line" id="card-condition"></p>
+    <dl class="stats" id="card-stats"></dl>
+    <div class="spark-wrap">
+      <div class="spark-legend"><span class="cpu">CPU</span><span class="mem">Memory</span><span class="muted" id="spark-range">last 24 h</span></div>
+      <canvas id="spark" height="90"></canvas>
+    </div>
+    <h3>Recent history</h3>
+    <ol class="journal compact" id="card-journal"></ol>
+  </section>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <div class="kiosk-clock" id="kiosk-clock"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
