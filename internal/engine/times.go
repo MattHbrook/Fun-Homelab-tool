@@ -25,7 +25,8 @@ func (e *Engine) Edition(ctx context.Context, date string) (times.Edition, error
 	}
 	start := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.Local)
 	end := start.AddDate(0, 0, 1)
-	journal, err := e.st.JournalBetween(ctx, start, end, 5000)
+	// Far more than any real day; the edition trims to the newsworthy.
+	journal, err := e.st.JournalBetween(ctx, start, end, 20000)
 	if err != nil {
 		return times.Edition{}, err
 	}

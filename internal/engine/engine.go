@@ -807,6 +807,8 @@ func (e *Engine) sampleStats(ctx context.Context) {
 	if doSample {
 		e.lastSample = now
 	}
+	// Water clarity is only recorded with creatures in the tank: an empty
+	// tank (or Docker being away) leaves a gap in the chart, not a false low.
 	doMood := doSample && now.Sub(e.lastMood) >= 5*time.Minute && len(snap.Fish) > 0
 	if doMood {
 		e.lastMood = now
