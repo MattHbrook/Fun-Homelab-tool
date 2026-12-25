@@ -85,4 +85,7 @@ func (p *Paperboy) deliver(ctx context.Context) {
 			p.Log.Warn("digest", "date", date, "attempt", attempt+1, "err", err)
 		}
 	}
+	if p.Log != nil {
+		p.Log.Error("digest not delivered; giving up until tomorrow", "date", date, "attempts", p.Retries+1)
+	}
 }

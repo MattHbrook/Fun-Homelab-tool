@@ -262,7 +262,7 @@ Compose passes them to the container.
 | `TIDEPOOL_BASE_URL` | *(none)* | Public URL, used for click-through links in notifications. |
 | `TIDEPOOL_LOGS` | `false` | Show a live log tail (last 80 lines, then new ones) on creature cards. Read the security note first. |
 | `TIDEPOOL_DOCTOR` | `true` | Dr. Tidepool's diagnoses: the Clinic panel, notes on cards, the doctor fish. Healthcheck output is quoted in notes only when `TIDEPOOL_LOGS=true`. |
-| `TIDEPOOL_DIGEST` | *(off)* | A time like `08:00`: send the Tidepool Times (yesterday's when before noon, else today's) (headline and a link) through `TIDEPOOL_NOTIFY_URL` every morning. Needs the notification webhook; set `TIDEPOOL_BASE_URL` for the link. |
+| `TIDEPOOL_DIGEST` | *(off)* | A time like `08:00`: every day at that time, send the Tidepool Times headline through `TIDEPOOL_NOTIFY_URL` (needs the webhook). Before noon it sends yesterday's full paper; later, today's so far. The notification links to the paper only if `TIDEPOOL_BASE_URL` is set. |
 | `TIDEPOOL_SEASONS` | `true` | Seasonal scenery: snow and a tree in December, fireworks at New Year, a pumpkin in late October, heart bubbles in mid-February. Follows the viewer's clock; preview with `?season=winter`. |
 | `TIDEPOOL_DEMO` | `false` | Simulated homelab, no Docker needed. Uses a separate database file. |
 | `TIDEPOOL_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
