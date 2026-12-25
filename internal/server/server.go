@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/MattHbrook/Tidepool/internal/bio"
 	"github.com/MattHbrook/Tidepool/internal/docker"
 	"github.com/MattHbrook/Tidepool/internal/engine"
 	"github.com/MattHbrook/Tidepool/internal/keeper"
@@ -44,6 +45,11 @@ type ClinicTank interface {
 	Clinic() []keeper.Diagnosis
 	Diagnoses(key string) []keeper.Diagnosis
 	DoctorCheckedAt() time.Time
+}
+
+// BioTank is implemented by tanks that keep creature biographies.
+type BioTank interface {
+	Bio(ctx context.Context, key string) (bio.Bio, bool, error)
 }
 
 // Server holds dependencies.
@@ -329,9 +335,20 @@ func (s *Server) fish(w http.ResponseWriter, r *http.Request) {
 	if ct, ok := s.Tank.(ClinicTank); ok {
 		diags = ct.Diagnoses(key)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"fish": f, "samples": Downsample(samples, 160), "journal": entries, "diagnoses": diags,
-	})
+	}
+	if bt, ok := s.Tank.(BioTank); ok {
+		b, found, err := bt.Bio(r.Context(), key)
+		if err != nil {
+			s.fail(w, "reading its biography", err)
+			return
+		}
+		if found {
+			out["bio"] = b
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // clinic lists every open diagnosis, worst first, and when the doctor last

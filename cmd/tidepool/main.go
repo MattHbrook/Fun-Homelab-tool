@@ -108,6 +108,7 @@ func run() error {
 	defer st.Close()
 
 	var src docker.Source
+	var firstSeen func(string) time.Time
 	if cfg.Demo {
 		d := demo.New(uint64(time.Now().UnixNano()), 4*time.Second)
 		if err := d.Backfill(ctx, st, time.Now()); err != nil {
@@ -115,6 +116,7 @@ func run() error {
 		}
 		go d.Run(ctx)
 		src = d
+		firstSeen = d.FirstSeen
 		log.Info("demo mode: simulating a homelab, no Docker access needed")
 	} else {
 		c, err := docker.New(cfg.DockerHost)
@@ -161,7 +163,7 @@ func run() error {
 		StatsConcurrency: cfg.StatsConcurrency, Hide: cfg.Hide, ShowStopped: cfg.ShowStopped,
 		SampleRetention: cfg.SampleRetention, JournalRetention: cfg.JournalRetention,
 		TankName: cfg.TankName, Demo: cfg.Demo,
-		NoDoctor: !cfg.Doctor, QuoteHealth: cfg.Logs,
+		NoDoctor: !cfg.Doctor, QuoteHealth: cfg.Logs, FirstSeen: firstSeen,
 	}, log, onEntry)
 
 	switch {

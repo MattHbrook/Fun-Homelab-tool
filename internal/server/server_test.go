@@ -13,6 +13,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/MattHbrook/Tidepool/internal/bio"
 	"github.com/MattHbrook/Tidepool/internal/engine"
 	"github.com/MattHbrook/Tidepool/internal/keeper"
 	"github.com/MattHbrook/Tidepool/internal/store"
@@ -341,5 +342,23 @@ func TestClinic(t *testing.T) {
 	rec = do(t, s.Handler(), "GET", "/api/clinic", "", nil)
 	if !strings.Contains(rec.Body.String(), `"enabled":false`) {
 		t.Errorf("doctor off: %s", rec.Body)
+	}
+}
+
+type bioTank struct{ *fakeTank }
+
+func (bioTank) Bio(_ context.Context, key string) (bio.Bio, bool, error) {
+	if key != "plex" {
+		return bio.Bio{}, false, nil
+	}
+	return bio.Bio{Traits: []bio.Trait{{Name: "Glutton", Why: "eats"}}, Birthday: "1 year"}, true, nil
+}
+
+func TestFishBio(t *testing.T) {
+	s, ft, _ := setup(t, "", "")
+	s.Tank = bioTank{ft}
+	rec := do(t, s.Handler(), "GET", "/api/fish/plex", "", nil)
+	if !strings.Contains(rec.Body.String(), `"bio":{"traits":[{"name":"Glutton"`) || !strings.Contains(rec.Body.String(), `"birthday":"1 year"`) {
+		t.Errorf("bio: %s", rec.Body)
 	}
 }

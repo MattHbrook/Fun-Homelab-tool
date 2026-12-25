@@ -69,6 +69,20 @@ CREATE TABLE IF NOT EXISTS diagnoses (
 	body  TEXT NOT NULL,
 	PRIMARY KEY (key, code)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS daily (
+	key       TEXT NOT NULL,
+	day       TEXT NOT NULL,
+	cpu_avg   REAL NOT NULL,
+	cpu_peak  REAL NOT NULL,
+	cpu_night REAL NOT NULL,
+	cpu_day   REAL NOT NULL,
+	mem_avg   INTEGER NOT NULL,
+	mem_peak  INTEGER NOT NULL,
+	up_min    INTEGER NOT NULL,
+	incidents INTEGER NOT NULL,
+	PRIMARY KEY (key, day)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS daily_day ON daily(day);
 CREATE TABLE IF NOT EXISTS meta (
 	k TEXT PRIMARY KEY,
 	v TEXT NOT NULL
@@ -362,7 +376,10 @@ func (s *Store) Prune(ctx context.Context, now time.Time, sampleKeep, journalKee
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM samples WHERE ts<?`, unix(now.Add(-sampleKeep))); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM journal WHERE ts<?`, unix(now.Add(-journalKeep)))
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM journal WHERE ts<?`, unix(now.Add(-journalKeep))); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM daily WHERE day<?`, now.AddDate(-1, 0, -1).Format(DayFormat))
 	return err
 }
 
@@ -498,4 +515,159 @@ func (s *Store) ReplaceDiagnoses(ctx context.Context, ds []StoredDiagnosis) erro
 		}
 	}
 	return tx.Commit()
+}
+
+// DayFormat is how days are written in the daily table (local dates).
+const DayFormat = "2006-01-02"
+
+// Day is one creature's summary of one local day.
+type Day struct {
+	Key       string  `json:"-"`
+	Day       string  `json:"day"`
+	CPUAvg    float64 `json:"cpuAvg"`
+	CPUPeak   float64 `json:"cpuPeak"`
+	CPUNight  float64 `json:"cpuNight"` // average from midnight to 06:00
+	CPUDay    float64 `json:"cpuDay"`   // average from 09:00 to 18:00
+	MemAvg    uint64  `json:"memAvg"`
+	MemPeak   uint64  `json:"memPeak"`
+	UpMin     int     `json:"upMin"` // minutes it was up and sampled
+	Incidents int     `json:"incidents"`
+}
+
+// IncidentKinds are the journal kinds counted as incidents in rollups.
+var IncidentKinds = []string{tank.KindDied, tank.KindOverate, tank.KindRestarted, tank.KindFrantic}
+
+// RollupDay summarises one local day (the one containing day, in day's
+// location) from samples and the journal, and stores it. sampleEvery is the
+// stats interval: samples are kept one a minute, so slower sampling means
+// each one stands for more than a minute of uptime. Running it again
+// replaces the day, so today can be rolled up as it goes.
+func (s *Store) RollupDay(ctx context.Context, day time.Time, sampleEvery time.Duration) error {
+	loc := day.Location()
+	start := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, loc)
+	end := start.AddDate(0, 0, 1)
+	at := func(h int) int64 { return unix(start.Add(time.Duration(h) * time.Hour)) }
+	perSample := max(1, int(sampleEvery/time.Minute))
+
+	rows := map[string]*Day{}
+	get := func(k string) *Day {
+		d := rows[k]
+		if d == nil {
+			d = &Day{Key: k, Day: start.Format(DayFormat)}
+			rows[k] = d
+		}
+		return d
+	}
+	q, err := s.db.QueryContext(ctx, `SELECT key, AVG(cpu), MAX(cpu), AVG(mem), MAX(mem), COUNT(*),
+		AVG(CASE WHEN ts>=? AND ts<? THEN cpu END), AVG(CASE WHEN ts>=? AND ts<? THEN cpu END)
+		FROM samples WHERE ts>=? AND ts<? GROUP BY key`, at(0), at(6), at(9), at(18), unix(start), unix(end))
+	if err != nil {
+		return err
+	}
+	for q.Next() {
+		var k string
+		var avg, peak, memAvg float64
+		var memPeak int64
+		var n int
+		var night, daytime sql.NullFloat64
+		if err := q.Scan(&k, &avg, &peak, &memAvg, &memPeak, &n, &night, &daytime); err != nil {
+			q.Close()
+			return err
+		}
+		d := get(k)
+		d.CPUAvg, d.CPUPeak, d.MemAvg, d.MemPeak = avg, peak, uint64(memAvg), uint64(memPeak)
+		d.UpMin = min(n*perSample, 24*60)
+		d.CPUNight, d.CPUDay = night.Float64, daytime.Float64
+	}
+	q.Close()
+	if err := q.Err(); err != nil {
+		return err
+	}
+	q, err = s.db.QueryContext(ctx, `SELECT key, COUNT(*) FROM journal WHERE ts>=? AND ts<? AND key<>''
+		AND kind IN (?,?,?,?) GROUP BY key`, unix(start), unix(end),
+		IncidentKinds[0], IncidentKinds[1], IncidentKinds[2], IncidentKinds[3])
+	if err != nil {
+		return err
+	}
+	for q.Next() {
+		var k string
+		var n int
+		if err := q.Scan(&k, &n); err != nil {
+			q.Close()
+			return err
+		}
+		get(k).Incidents = n
+	}
+	q.Close()
+	if err := q.Err(); err != nil {
+		return err
+	}
+	// A creature with incidents but no samples that day (it was down, or
+	// its samples have aged out) keeps whatever stats the day already has.
+	days := make([]Day, 0, len(rows))
+	for _, d := range rows {
+		if d.UpMin == 0 && d.CPUPeak == 0 && d.MemPeak == 0 {
+			if _, err := s.db.ExecContext(ctx, `INSERT INTO daily
+				(key,day,cpu_avg,cpu_peak,cpu_night,cpu_day,mem_avg,mem_peak,up_min,incidents) VALUES (?,?,0,0,0,0,0,0,0,?)
+				ON CONFLICT(key,day) DO UPDATE SET incidents=excluded.incidents`, d.Key, d.Day, d.Incidents); err != nil {
+				return err
+			}
+			continue
+		}
+		days = append(days, *d)
+	}
+	return s.PutDays(ctx, days)
+}
+
+// PutDays stores daily summaries, replacing any for the same creature and day.
+func (s *Store) PutDays(ctx context.Context, days []Day) error {
+	if len(days) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO daily
+		(key,day,cpu_avg,cpu_peak,cpu_night,cpu_day,mem_avg,mem_peak,up_min,incidents) VALUES (?,?,?,?,?,?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, d := range days {
+		if _, err := stmt.ExecContext(ctx, d.Key, d.Day, d.CPUAvg, d.CPUPeak, d.CPUNight, d.CPUDay,
+			int64(d.MemAvg), int64(d.MemPeak), d.UpMin, d.Incidents); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Days returns daily summaries from sinceDay (inclusive, DayFormat) on,
+// oldest first, by creature. An empty key means every creature.
+func (s *Store) Days(ctx context.Context, key, sinceDay string) (map[string][]Day, error) {
+	q := `SELECT key,day,cpu_avg,cpu_peak,cpu_night,cpu_day,mem_avg,mem_peak,up_min,incidents
+		FROM daily WHERE day>=?`
+	args := []any{sinceDay}
+	if key != "" {
+		q += ` AND key=?`
+		args = append(args, key)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY key, day`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]Day{}
+	for rows.Next() {
+		var d Day
+		var memAvg, memPeak int64
+		if err := rows.Scan(&d.Key, &d.Day, &d.CPUAvg, &d.CPUPeak, &d.CPUNight, &d.CPUDay, &memAvg, &memPeak, &d.UpMin, &d.Incidents); err != nil {
+			return nil, err
+		}
+		d.MemAvg, d.MemPeak = uint64(memAvg), uint64(memPeak)
+		out[d.Key] = append(out[d.Key], d)
+	}
+	return out, rows.Err()
 }

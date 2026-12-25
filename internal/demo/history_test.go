@@ -37,6 +37,19 @@ func TestBackfill(t *testing.T) {
 	if kinds["tautulli:restarted"] < 5 || kinds["music-assistant:molted"] != 1 {
 		t.Errorf("journal: %v", kinds)
 	}
+	days, _ := st.Days(ctx, "", now.AddDate(0, 0, -40).Format(store.DayFormat))
+	if len(days["immich_machine_learning"]) < 25 || len(days["dozzle"]) > 8 || len(days["old-wiki"]) != 0 {
+		t.Errorf("daily: ml %d, dozzle %d, old-wiki %d", len(days["immich_machine_learning"]), len(days["dozzle"]), len(days["old-wiki"]))
+	}
+	if fs := s.FirstSeen("plex"); fs.Format("01-02") != now.Format("01-02") || now.Year()-fs.Year() != 1 {
+		t.Errorf("plex's birthday: %v", fs)
+	}
+	if fs := s.FirstSeen("sonarr"); fs.IsZero() || !fs.Before(now.AddDate(0, 0, -11)) {
+		t.Errorf("sonarr: %v", fs)
+	}
+	if !s.FirstSeen("nobody").IsZero() {
+		t.Error("a stranger has a past")
+	}
 	// Once only.
 	if err := s.Backfill(ctx, st, now); err != nil {
 		t.Fatal(err)

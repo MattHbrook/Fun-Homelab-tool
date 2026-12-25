@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/MattHbrook/Tidepool/internal/bio"
 	"github.com/MattHbrook/Tidepool/internal/docker"
 	"github.com/MattHbrook/Tidepool/internal/ha"
 	"github.com/MattHbrook/Tidepool/internal/store"
@@ -33,6 +34,9 @@ type Config struct {
 	Demo             bool
 	NoDoctor         bool // don't run Dr. Tidepool's rounds
 	QuoteHealth      bool // let diagnoses quote healthcheck output (TIDEPOOL_LOGS)
+	// FirstSeen, if set, backdates creatures the tank meets for the first
+	// time (demo mode gives its pretend homelab a history).
+	FirstSeen func(name string) time.Time
 }
 
 // Host describes the machine the tank lives on.
@@ -144,6 +148,7 @@ type Engine struct {
 	doctorAt   time.Time
 	doctorKick chan struct{}
 	roundsMu   sync.Mutex // one round at a time
+	heaviest   string     // most memory on average over 30 days
 }
 
 // New creates an engine. notify may be nil.
@@ -252,6 +257,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	if !e.cfg.NoDoctor {
 		go e.runDoctor(ctx)
 	}
+	go e.runBio(ctx)
 
 	poll := time.NewTicker(e.cfg.PollInterval)
 	defer poll.Stop()
@@ -471,6 +477,11 @@ func (e *Engine) refresh(ctx context.Context, dirty map[string]bool) {
 		r, ok := e.records[o.Name]
 		if !ok {
 			r.FirstSeen = now
+			if e.cfg.FirstSeen != nil {
+				if t := e.cfg.FirstSeen(o.Name); !t.IsZero() && t.Before(now) {
+					r.FirstSeen = t // demo mode: creatures with a past
+				}
+			}
 		}
 		mem := tank.MemoryOf(o, nick, species)
 		dirtyRec := !ok || r.Memory != mem || now.Sub(r.LastSeen) > 10*time.Minute
@@ -708,6 +719,9 @@ func (e *Engine) rebuildLocked(now time.Time, rc recent) {
 	sort.Slice(fish, func(i, j int) bool { return fish[i].Key < fish[j].Key })
 	tank.SpreadHues(fish)
 	e.applyDiagsLocked(fish)
+	for i := range fish {
+		fish[i].Birthday = bio.Anniversary(fish[i].FirstSeen, now, time.Local)
+	}
 	e.snap = Snapshot{
 		TankName: e.cfg.TankName, Host: e.host, Mood: tank.MoodOf(fish, rc.bad, rc.warn),
 		Counts: counts, Fish: fish, UpdatedAt: now, Connected: e.connected, Error: e.lastErr,

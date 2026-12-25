@@ -62,6 +62,7 @@ type Source struct {
 	seq    int
 	tick   time.Duration
 	clock  func() time.Time // stats clock; tests can step it
+	born   time.Time        // when this pretend homelab was created
 }
 
 type spec struct {
@@ -111,6 +112,7 @@ func New(seed uint64, tick time.Duration) *Source {
 		clock:  time.Now,
 	}
 	now := time.Now()
+	s.born = now
 	for i, sp := range homelab {
 		b := &box{
 			c: docker.Container{

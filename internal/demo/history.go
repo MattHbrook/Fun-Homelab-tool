@@ -3,11 +3,59 @@ package demo
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"math"
 	"time"
 
 	"github.com/MattHbrook/Tidepool/internal/store"
 	"github.com/MattHbrook/Tidepool/internal/tank"
+)
+
+// ages are how long some creatures have lived in the pretend tank, picked
+// so the demo has a birthday, a hundred-day party, a one-week-old, an old
+// soul and a newcomer. Everyone else gets a stable age from their name.
+var ages = map[string]func(now time.Time) time.Time{
+	"plex":           func(n time.Time) time.Time { return n.AddDate(-1, 0, 0) },
+	"pihole":         func(n time.Time) time.Time { return n.AddDate(0, 0, -100) },
+	"dozzle":         func(n time.Time) time.Time { return n.AddDate(0, 0, -7) },
+	"old-wiki":       func(n time.Time) time.Time { return n.AddDate(-2, 0, -40) },
+	"homeassistant":  func(n time.Time) time.Time { return n.AddDate(-1, -3, -12) },
+	"govee2mqtt":     func(n time.Time) time.Time { return n.Add(-26 * time.Hour) },
+	"nightly-backup": func(n time.Time) time.Time { return n.AddDate(0, -8, -3) },
+}
+
+// FirstSeen backdates a creature the engine meets for the first time.
+func (s *Source) FirstSeen(name string) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.firstSeenLocked(name)
+}
+
+// firstSeenLocked is FirstSeen for callers holding s.mu.
+func (s *Source) firstSeenLocked(name string) time.Time {
+	if f, ok := ages[name]; ok {
+		return f(s.born)
+	}
+	for _, b := range s.boxes {
+		if b.c.Names[0][1:] != name {
+			continue
+		}
+		h := fnv.New32a()
+		h.Write([]byte(name))
+		d := 12 + int(h.Sum32()%320)
+		switch d { // no accidental parties
+		case 30, 100, 200:
+			d++
+		}
+		return s.born.AddDate(0, 0, -d).Add(-time.Duration(h.Sum32()%600) * time.Minute)
+	}
+	return time.Time{}
+}
+
+// nightOwls do their heavy lifting after midnight; officeHours in the day.
+var (
+	nightOwls   = map[string]bool{"immich_machine_learning": true, "qbittorrent": true, "sonarr": true, "radarr": true}
+	officeHours = map[string]bool{"audiobookshelf": true, "recipes": true, "jellyfin": true}
 )
 
 // historyMeta marks a database the demo has already given a past.
@@ -113,5 +161,63 @@ func (s *Source) Backfill(ctx context.Context, st *store.Store, now time.Time) e
 	if err := st.AddEntries(ctx, entries); err != nil {
 		return err
 	}
+	if err := st.PutDays(ctx, s.pastDays(now)); err != nil {
+		return err
+	}
 	return st.SetMeta(ctx, historyMeta, now.UTC().Format(time.RFC3339))
+}
+
+// pastDays makes daily summaries for the month before yesterday (yesterday
+// and today are rolled up from the backfilled samples).
+func (s *Source) pastDays(now time.Time) []store.Day {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []store.Day
+	for _, b := range s.boxes {
+		name := b.c.Names[0][1:]
+		if b.baseMem == 0 {
+			continue // never runs
+		}
+		first := s.firstSeenLocked(name)
+		h := fnv.New32a()
+		h.Write([]byte(name))
+		seed := h.Sum32()
+		for back := 31; back >= 2; back-- {
+			day := now.AddDate(0, 0, -back)
+			if !first.IsZero() && day.Before(first) {
+				continue
+			}
+			wob := 0.85 + 0.3*float64((seed>>uint(back%24))&7)/7
+			cpu := b.baseCPU * 0.75 * wob
+			night, daytime := cpu*0.8, cpu*1.1
+			switch {
+			case nightOwls[name]:
+				night, daytime = cpu*2.6, cpu*0.5
+			case officeHours[name]:
+				night, daytime = cpu*0.2, cpu*2.2
+			}
+			mem := b.baseMem * (0.95 + 0.05*wob)
+			if b.leakMBh > 0 {
+				mem = b.baseMem + b.leakMBh*float64((back%5)*24) // restarted every few days
+			}
+			if b.limitMB > 0 {
+				mem = math.Min(mem, b.limitMB*0.97/1.12)
+			}
+			d := store.Day{
+				Key: name, Day: day.Format(store.DayFormat),
+				CPUAvg: cpu, CPUPeak: cpu * 3.2, CPUNight: night, CPUDay: daytime,
+				MemAvg: uint64(mem * (1 << 20)), MemPeak: uint64(mem * 1.12 * (1 << 20)), UpMin: 1440,
+			}
+			switch {
+			case name == "uptime-kuma" && back%9 == 0, name == "gluetun" && back%6 == 0:
+				d.Incidents = 1
+			case name == "qbittorrent" && back%4 == 0:
+				d.Incidents, d.UpMin = 2, 1380
+			case name == "tautulli":
+				d.Incidents = 1 // the nightly restart
+			}
+			out = append(out, d)
+		}
+	}
+	return out
 }

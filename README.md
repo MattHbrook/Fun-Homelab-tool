@@ -85,11 +85,21 @@ the sand). The water turned murky because the tank's mood dropped.
   open note, and each card gets a *Doctor's note*. Notes open and close in the
   journal (`diagnosed`, `cured`; add them to `TIDEPOOL_NOTIFY_EVENTS` to be
   told). It only reads what Tidepool already reads and never changes anything.
+- **Biographies**: Tidepool rolls each day up into a summary (CPU and memory,
+  uptime, incidents) and keeps a year of them, long after the per-minute
+  samples have aged out. From that history creatures earn personalities,
+  shown on their card with the reason: *Night owl*, *Nine-to-fiver*, *Rock
+  solid*, *Escape artist*, *Glutton*, *Featherweight*, *Workhorse*, *Couch
+  potato*, *Fashionista*, *Old soul*, *Newcomer*. The card also has lifetime
+  totals and a **30 days** view next to the 24-hour chart. On anniversaries in
+  the tank (a week, a month, 100 and 200 days, every year) a creature wears a
+  party hat, sheds the odd puff of confetti and gets a journal line
+  (`birthday`).
 - **Records**: Elder (longest uptime), Heavyweight, Zoomies, Chatterbox, Phoenix
   (most incidents), Fashionista (most image updates), Old-timer, Hatchling, plus a
   species census and a list of schools.
 - **Find**: search filters the list and dims every other creature in the tank.
-  Understands `is:sick`, `is:ghost`, `is:patient`, `species:crab` (or a shape, `species:barracuda`), `project:immich`.
+  Understands `is:sick`, `is:ghost`, `is:patient`, `is:birthday`, `species:crab` (or a shape, `species:barracuda`), `project:immich`.
 - **Feeding**: tap open water to drop food. Nearby creatures come to eat. (Purely
   for fun. Nothing happens to your containers.)
 - **Kiosk mode** for a wall tablet: `http://nas:8765/?kiosk` hides the buttons,
@@ -500,7 +510,7 @@ All JSON. Paths are relative, so it also works behind a reverse proxy sub-path.
 | `GET /api/tank` | Full snapshot: host, mood, counts, every creature with its stats. |
 | `GET /api/stream` | Server-Sent Events: `tank` (snapshot), `journal` (new entries), `ping` (every 20 s). |
 | `GET /api/journal?key=&severity=&before=&limit=` | Journal, newest first; `before` is an entry id for paging. |
-| `GET /api/fish/{name}?hours=24` | One creature plus up to 160 history points, its last 30 journal entries and its open `diagnoses`. |
+| `GET /api/fish/{name}?hours=24` | One creature plus up to 160 history points, its last 30 journal entries, its open `diagnoses` and its `bio` (traits, the last 30 daily summaries, lifetime totals, today's anniversary). |
 | `GET /api/clinic` | `{"enabled", "checkedAt", "diagnoses": [...]}`: every open diagnosis, worst first. Each has `key`, `code`, `severity`, `title`, `summary`, `evidence`, `advice`, `fix`, `fixNote`, `since`. |
 | `GET /api/fish/{name}/logs?tail=50` | Server-Sent Events: `line` (`{t, s, text}`), then `end` or `failed`. Only with `TIDEPOOL_LOGS=true`; at most 8 open at once. |
 | `PUT /api/fish/{name}/nickname` | Body `{"nickname":"..."}` (`application/json`, max 40 chars; empty resets). |
