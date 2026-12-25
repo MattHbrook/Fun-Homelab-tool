@@ -222,7 +222,7 @@ export function drawDoctorLabel(ctx, doc, { labels, hovered }) {
   ctx.globalAlpha = hovered ? 0.95 : 0.75;
   ctx.fillStyle = 'rgba(8,47,73,.7)';
   ctx.beginPath();
-  ctx.roundRect ? ctx.roundRect(cx - w / 2, y, w, hovered ? 19 : 16, 8) : ctx.rect(cx - w / 2, y, w, 16);
+  ctx.roundRect ? ctx.roundRect(cx - w / 2, y, w, hovered ? 19 : 16, 8) : ctx.rect(cx - w / 2, y, w, hovered ? 19 : 16);
   ctx.fill();
   ctx.fillStyle = '#e0f2fe';
   ctx.fillText(text, cx, y + (hovered ? 3 : 2));
