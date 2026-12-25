@@ -503,3 +503,20 @@ body.has-music .toasts { bottom: calc(66px + var(--safe-bottom)); }
 .pill.diag.info { background: rgba(125, 211, 252, .18); color: #bae6fd; }
 p.small { font-size: 12px; }
 .note .sev { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+
+/* ---------- biographies ---------- */
+.bio h3 { margin-top: 14px; }
+.traits { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.traits li { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: baseline; font-size: 12.5px; color: var(--muted); }
+.traits li b {
+  font-size: 12px; color: #fde68a; background: rgba(251, 191, 36, .12); border: 1px solid rgba(251, 191, 36, .25);
+  border-radius: 999px; padding: 1px 8px; white-space: nowrap;
+}
+.lifetime { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+.pill.party { background: rgba(244, 114, 182, .2); color: #fbcfe8; }
+.range-toggle { margin-left: auto; display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.range-toggle button {
+  border: 0; background: none; color: var(--muted); font: 600 11px ui-sans-serif, system-ui, sans-serif;
+  padding: 2px 8px; cursor: pointer;
+}
+.range-toggle button.on { background: rgba(255, 255, 255, .1); color: var(--ink); }

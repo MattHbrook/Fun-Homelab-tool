@@ -201,3 +201,123 @@ func TestDiagnosesAndMood(t *testing.T) {
 		t.Errorf("counted %d bad entries, want 1", n)
 	}
 }
+
+func TestRollupDay(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	loc := time.FixedZone("X", -6*3600)
+	day := time.Date(2026, 3, 2, 0, 0, 0, 0, loc)
+	// Two hours at night at 40%, two in the afternoon at 10%, one sample the day before.
+	for m := 0; m < 120; m++ {
+		s.AddSamples(ctx, day.Add(2*time.Hour+time.Duration(m)*time.Minute), map[string]Sample{"a": {CPU: 40, Mem: 100}})
+		s.AddSamples(ctx, day.Add(14*time.Hour+time.Duration(m)*time.Minute), map[string]Sample{"a": {CPU: 10, Mem: 300}})
+	}
+	s.AddSamples(ctx, day.Add(-time.Minute), map[string]Sample{"a": {CPU: 99, Mem: 9999}})
+	s.AddEntries(ctx, []tank.Entry{
+		{Time: day.Add(3 * time.Hour), Key: "a", Kind: tank.KindRestarted, Severity: tank.SevWarn},
+		{Time: day.Add(4 * time.Hour), Key: "b", Kind: tank.KindDied, Severity: tank.SevBad},
+		{Time: day.Add(5 * time.Hour), Key: "a", Kind: tank.KindMolted, Severity: tank.SevGood},
+	})
+	if err := s.RollupDay(ctx, day.Add(13*time.Hour), 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Days(ctx, "", "2026-03-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := got["a"]
+	if len(a) != 1 {
+		t.Fatalf("days: %+v", got)
+	}
+	d := a[0]
+	if d.Day != "2026-03-02" || d.CPUAvg != 25 || d.CPUPeak != 40 || d.CPUNight != 40 || d.CPUDay != 10 ||
+		d.MemPeak != 300 || d.MemAvg != 200 || d.UpMin != 240 || d.Incidents != 1 {
+		t.Errorf("rollup: %+v", d)
+	}
+	if b := got["b"]; len(b) != 1 || b[0].Incidents != 1 || b[0].UpMin != 0 {
+		t.Errorf("incidents only: %+v", b)
+	}
+	// Idempotent, and slow sampling counts more minutes per sample.
+	if err := s.RollupDay(ctx, day, 5*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.Days(ctx, "a", "2026-03-01")
+	if len(got["a"]) != 1 || got["a"][0].UpMin != 1200 {
+		t.Errorf("rerun: %+v", got["a"])
+	}
+}
+
+func TestRollupKeepsStatsForIncidentOnlyDays(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
+	s.PutDays(ctx, []Day{{Key: "a", Day: "2026-03-02", CPUAvg: 5, CPUPeak: 9, MemPeak: 100, UpMin: 1440}})
+	s.AddEntries(ctx, []tank.Entry{{Time: day.Add(time.Hour), Key: "a", Kind: tank.KindDied, Severity: tank.SevBad}})
+	if err := s.RollupDay(ctx, day, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Days(ctx, "a", "2026-03-01")
+	if d := got["a"]; len(d) != 1 || d[0].CPUAvg != 5 || d[0].UpMin != 1440 || d[0].Incidents != 1 {
+		t.Errorf("clobbered: %+v", d)
+	}
+}
+
+func TestRollupAcrossDST(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	loc, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Skip("no tzdata")
+	}
+	// 2026-03-08 is 23 hours long in Chicago; sample every minute of it.
+	start := time.Date(2026, 3, 8, 0, 0, 0, 0, loc)
+	end := start.AddDate(0, 0, 1)
+	n := 0
+	for t := start; t.Before(end); t = t.Add(time.Minute) {
+		s.AddSamples(ctx, t, map[string]Sample{"a": {CPU: 1, Mem: 1}})
+		n++
+	}
+	if n != 23*60 {
+		t.Fatalf("setup: %d minutes", n)
+	}
+	if err := s.RollupDay(ctx, start.Add(12*time.Hour), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Days(ctx, "a", "2026-03-01")
+	if len(got["a"]) != 1 || got["a"][0].UpMin != 23*60 || got["a"][0].Day != "2026-03-08" {
+		t.Errorf("dst day: %+v", got["a"])
+	}
+	// Daytime is 09:00–18:00 on the wall clock, even on a short day.
+	s.AddSamples(ctx, time.Date(2026, 3, 8, 8, 30, 0, 0, loc), map[string]Sample{"a": {CPU: 500, Mem: 1}})
+	s.RollupDay(ctx, start, time.Minute)
+	got, _ = s.Days(ctx, "a", "2026-03-01")
+	if got["a"][0].CPUDay != 1 {
+		t.Errorf("08:30 counted as daytime: %v", got["a"][0].CPUDay)
+	}
+}
+
+func TestPruneDailyAndMarkers(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.PutDays(ctx, []Day{{Key: "a", Day: "2025-05-01"}, {Key: "a", Day: "2026-05-01"}})
+	s.SetMeta(ctx, "birthday:a:2026-05-01", "1")
+	s.SetMeta(ctx, "birthday:a:2026-06-01", "1")
+	s.SetMeta(ctx, "keep", "1")
+	if err := s.Prune(ctx, now, time.Hour, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Days(ctx, "a", "2000-01-01")
+	if len(got["a"]) != 1 || got["a"][0].Day != "2026-05-01" {
+		t.Errorf("daily after prune: %+v", got["a"])
+	}
+	if v, _ := s.Meta(ctx, "birthday:a:2026-05-01"); v != "" {
+		t.Error("old marker kept")
+	}
+	if v, _ := s.Meta(ctx, "birthday:a:2026-06-01"); v == "" {
+		t.Error("today's marker pruned")
+	}
+	if v, _ := s.Meta(ctx, "keep"); v == "" {
+		t.Error("other meta pruned")
+	}
+}

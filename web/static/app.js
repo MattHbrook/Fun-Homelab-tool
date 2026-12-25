@@ -398,6 +398,7 @@ function matches(f, q) {
       const c = term.slice(3);
       if (c === 'running') return f.state === 'running';
       if (c === 'patient' || c === 'diagnosed') return !!f.diag;
+      if (c === 'birthday') return !!f.birthday;
       return f.condition === c;
     }
     if (term.startsWith('species:')) return f.species === term.slice(8) || f.variant === term.slice(8);
@@ -597,6 +598,7 @@ async function renderGuide() {
       el('li', {}, 'Add ', el('code', { text: '?kiosk' }), ' to the URL for a wall tablet: no buttons, a clock, auto-hiding chrome.'),
       el('li', {}, 'The little striped fish with a head mirror is Dr. Tidepool. It visits anyone with an open diagnosis (the ',
         el('b', { text: '+' }), ' badge). Open the Clinic to read the notes.'),
+      el('li', {}, 'Creatures earn personalities from their history (Night owl, Rock solid, Glutton...), shown on their card. On anniversaries in the tank they wear a party hat.'),
       el('li', {}, 'Search understands ', el('code', { text: 'is:sick' }), ', ', el('code', { text: 'is:patient' }), ', ', el('code', { text: 'species:crab' }), ', ', el('code', { text: 'project:immich' }), ', ', el('code', { text: 'host:mac' }), '.'),
       el('li', {}, 'The reef dresses up in late October, December, New Year and mid-February. Preview with ',
         el('code', { text: '?season=winter' }), ' (or halloween, newyear, valentine, none).',
@@ -625,6 +627,7 @@ function openCard(key) {
   if (window.innerWidth <= 720) closeDrawer();
   state.detail = null;
   renderCardNotes();
+  renderBio();
   updateCard();
   loadDetail(key);
   startPortrait();
@@ -713,6 +716,7 @@ async function loadDetail(key) {
     if (!res.ok || state.selected !== key) return;
     state.detail = await res.json();
     renderCardNotes();
+    renderBio();
     drawSpark();
     put($('#card-journal'), ...journalItems(state.detail.journal, true));
   } catch { /* offline; try again on next open */ }
@@ -736,6 +740,7 @@ function updateCard() {
     f.host ? el('span', { class: 'pill', text: `host: ${f.host}` }) : null,
     f.project ? el('span', { class: 'pill', text: `school: ${f.project}` }) : null,
     f.health ? el('span', { class: 'pill', text: `health: ${f.health}` }) : null,
+    f.birthday ? el('span', { class: 'pill party', text: `🎉 ${f.birthday} in the tank today` }) : null,
   );
   let cond = COND_TEXT[f.condition] || '';
   if (f.condition === 'ghost') cond += f.oomKilled ? ' Killed for using too much memory.' : ` Exit code ${f.exitCode}.`;
@@ -789,6 +794,7 @@ function startPortrait() {
 }
 
 function drawSpark() {
+  if (state.range === 'month') { drawMonth(); return; }
   const c = $('#spark');
   const pts = (state.detail && state.detail.samples) || [];
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -805,7 +811,7 @@ function drawSpark() {
     return;
   }
   const t0 = new Date(pts[0].t).getTime(), t1 = new Date(pts[pts.length - 1].t).getTime();
-  $('#spark-range').textContent = `last ${span(pts[0].t)}`;
+  $('#spark-range').title = `last ${span(pts[0].t)}`;
   const x = t => ((new Date(t).getTime() - t0) / Math.max(1, t1 - t0)) * (W - 4) + 2;
   const line = (vals, color, fill) => {
     const max = Math.max(...vals) * 1.15 || 1;
@@ -831,6 +837,86 @@ function drawSpark() {
   ctx.font = '10.5px ui-sans-serif, system-ui, sans-serif';
   ctx.fillText(`peak ${pct(cpuMax)} · ${fmtBytes(memMax)}`, 4, 11);
 }
+
+// The 30-day view: a bar per day for peak memory, a line for average CPU,
+// and a red dot on days with incidents.
+function drawMonth() {
+  const c = $('#spark');
+  const days = (state.detail && state.detail.bio && state.detail.bio.days) || [];
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = c.clientWidth || 340, H = 90;
+  c.width = W * dpr; c.height = H * dpr;
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.font = '10.5px ui-sans-serif, system-ui, sans-serif';
+  if (!days.length) {
+    ctx.fillStyle = 'rgba(156,188,207,.8)';
+    ctx.font = '12px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Daily history starts building today.', W / 2, H / 2 + 4);
+    return;
+  }
+  // Always 30 slots, newest on the right, so a young creature's bars sit at the end.
+  const slots = 30, gap = 2, bw = (W - 4) / slots - gap;
+  const today = new Date(); today.setHours(12, 0, 0, 0);
+  const idx = d => slots - 1 - Math.round((today - new Date(d.day + 'T12:00:00')) / 86400000);
+  const memMax = Math.max(...days.map(d => d.memPeak)) * 1.15 || 1;
+  const cpuMax = Math.max(...days.map(d => d.cpuAvg)) * 1.15 || 1;
+  const x = i => 2 + i * (bw + gap);
+  for (const d of days) {
+    const i = idx(d);
+    if (i < 0 || i >= slots) continue;
+    const h = (d.memPeak / memMax) * (H - 18);
+    ctx.fillStyle = 'rgba(94,234,212,.28)';
+    ctx.fillRect(x(i), H - 4 - h, bw, h);
+    if (d.incidents) {
+      ctx.fillStyle = '#f87171';
+      ctx.beginPath(); ctx.arc(x(i) + bw / 2, H - 8 - h, 2.6, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.beginPath();
+  let first = true;
+  for (const d of days) {
+    const i = idx(d);
+    if (i < 0 || i >= slots || !d.upMin) continue;
+    const y = H - 4 - (d.cpuAvg / cpuMax) * (H - 18);
+    first ? ctx.moveTo(x(i) + bw / 2, y) : ctx.lineTo(x(i) + bw / 2, y);
+    first = false;
+  }
+  ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.stroke();
+  ctx.fillStyle = 'rgba(200,225,240,.75)';
+  ctx.fillText(`peak ${fmtBytes(memMax / 1.15)} · busiest day ${pct(cpuMax / 1.15)} avg`, 4, 11);
+}
+
+function renderBio() {
+  const box = $('#card-bio');
+  const b = state.detail && state.detail.bio;
+  if (!b || (!b.traits.length && !b.lifetime.days)) { box.hidden = true; box.replaceChildren(); return; }
+  const l = b.lifetime;
+  const life = l.days ? [
+    `${l.days} ${l.days === 1 ? 'day' : 'days'} on record`,
+    `up ${(l.uptime * 100).toFixed(l.uptime > 0.995 && l.uptime < 1 ? 1 : 0)}%`,
+    `avg ${pct(l.avgCpu)} CPU`,
+    `peak ${fmtBytes(l.peakMem)}`,
+    `${l.incidents} ${l.incidents === 1 ? 'incident' : 'incidents'}`,
+  ].join(' · ') : '';
+  box.hidden = false;
+  put(box,
+    b.traits.length ? el('h3', { text: 'Personality' }) : null,
+    b.traits.length ? el('ul', { class: 'traits' }, b.traits.map(t => el('li', {}, el('b', { text: t.name }), el('span', { text: t.why })))) : null,
+    life ? el('p', { class: 'lifetime', text: life }) : null);
+}
+
+state.range = store.get('range', 'day');
+function setRange(r) {
+  state.range = r;
+  store.set('range', r);
+  $$('.range-toggle button').forEach(b => b.classList.toggle('on', b.dataset.range === r));
+  drawSpark();
+}
+$$('.range-toggle button').forEach(b => b.addEventListener('click', () => setRange(b.dataset.range)));
+setRange(state.range);
 
 // rename
 $('#card-rename').addEventListener('click', () => {

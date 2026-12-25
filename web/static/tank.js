@@ -245,7 +245,7 @@ export class Tank {
     const color = {
       hatched: '#fde68a', molted: '#f0abfc', reborn: '#a5f3fc', returned: '#bbf7d0', woke: '#fef08a',
       recovered: '#86efac', restarted: '#fbbf24', sick: '#a3e635', died: '#e2e8f0', overate: '#fca5a5',
-      frantic: '#f87171', diagnosed: '#7dd3fc', cured: '#86efac',
+      frantic: '#f87171', diagnosed: '#7dd3fc', cured: '#86efac', birthday: '#f9a8d4',
     }[kind];
     if (kind === 'restarted' || kind === 'frantic') e.spin = 1;
     if (kind === 'molted' || kind === 'hatched' || kind === 'returned') e.born = this.t;
@@ -774,6 +774,11 @@ export class Tank {
       const r = (RADIUS[shapeOf(f)] || 1) * e.u;
       drawDiagBadge(ctx, e.x + r * 0.75, e.y - r * 0.95, f.diagSev, this.t);
     }
+    for (const e of ents) {
+      const f = e.data;
+      if (!f.birthday || e.leaving || f.condition === 'ghost' || (hl && !hl.has(e.key))) continue;
+      this.drawPartyHat(ctx, e);
+    }
 
     this.drawBubbles(ctx);
     this.seasonal.drawFront(ctx);
@@ -905,6 +910,43 @@ export class Tank {
         ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x0 - e.dir * u * (1 + Math.random()), y); ctx.stroke();
       }
       ctx.restore();
+    }
+  }
+
+  // A striped party hat for a creature's anniversary in the tank, and the
+  // odd puff of confetti.
+  drawPartyHat(ctx, e) {
+    const f = e.data, u = e.u;
+    const r = (RADIUS[shapeOf(f)] || 1) * u;
+    const hx = e.x + e.dir * r * 0.25, hy = e.y - r * 0.72;
+    const h = Math.max(10, u * 0.9), w = h * 0.62;
+    ctx.save();
+    ctx.translate(hx, hy);
+    ctx.rotate(e.dir * 0.22 + Math.sin(this.t * 2 + e.phase) * 0.06);
+    ctx.beginPath();
+    ctx.moveTo(-w / 2, 0); ctx.lineTo(0, -h); ctx.lineTo(w / 2, 0); ctx.closePath();
+    ctx.fillStyle = '#f472b6';
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = Math.max(1.5, h * 0.12);
+    for (let i = 1; i <= 3; i++) {
+      const y = -h * i / 4;
+      ctx.beginPath(); ctx.moveTo(-w, y + w * 0.3); ctx.lineTo(w, y - w * 0.3); ctx.stroke();
+    }
+    ctx.restore();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath(); ctx.arc(0, -h, Math.max(2, h * 0.14), 0, TAU); ctx.fill();
+    ctx.restore();
+    e.confetti = (e.confetti ?? Math.random() * 4) - 1 / this.fps;
+    if (e.confetti <= 0 && !this.reduced) {
+      e.confetti = 3 + Math.random() * 4;
+      const colors = ['#f472b6', '#fde68a', '#93c5fd', '#86efac', '#c4b5fd'];
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.6, sp = 30 + Math.random() * 50;
+        this.effects.push({ kind: 'spark', x: hx, y: hy - h, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, color: colors[i % colors.length], r: 1.6 + Math.random() * 1.4 });
+      }
     }
   }
 

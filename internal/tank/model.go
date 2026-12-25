@@ -53,9 +53,10 @@ type Fish struct {
 	RestartPolicy string    `json:"restartPolicy,omitempty"` // no, always, unless-stopped, on-failure
 	FinishedAt    time.Time `json:"finishedAt,omitzero"`     // when it last stopped
 	DockerRestart int       `json:"dockerRestarts,omitempty"`
-	HealthOutput  string    `json:"-"`                 // last healthcheck output; only the doctor sees it
-	Diag          string    `json:"diag,omitempty"`    // worst open diagnosis code
-	DiagSev       string    `json:"diagSev,omitempty"` // its severity
+	HealthOutput  string    `json:"-"`                  // last healthcheck output; only the doctor sees it
+	Diag          string    `json:"diag,omitempty"`     // worst open diagnosis code
+	DiagSev       string    `json:"diagSev,omitempty"`  // its severity
+	Birthday      string    `json:"birthday,omitempty"` // today's anniversary in the tank, like "1 year"
 
 	CPU      float64 `json:"cpu"`      // percent of one core
 	MemBytes uint64  `json:"memBytes"` // working set

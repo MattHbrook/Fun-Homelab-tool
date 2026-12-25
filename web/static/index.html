@@ -139,8 +139,12 @@
     <p class="condition-line" id="card-condition"></p>
     <div class="doctor-notes" id="card-doctor" hidden></div>
     <dl class="stats" id="card-stats"></dl>
+    <div class="bio" id="card-bio" hidden></div>
     <div class="spark-wrap">
-      <div class="spark-legend"><span class="cpu">CPU</span><span class="mem">Memory</span><span class="muted" id="spark-range">last 24 h</span></div>
+      <div class="spark-legend"><span class="cpu">CPU</span><span class="mem">Memory</span>
+        <span class="range-toggle" role="group" aria-label="Chart range">
+          <button type="button" data-range="day" class="on" id="spark-range">24 h</button><button type="button" data-range="month">30 days</button>
+        </span></div>
       <canvas id="spark" height="90"></canvas>
     </div>
     <h3>Recent history</h3>

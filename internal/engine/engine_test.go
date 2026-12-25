@@ -464,3 +464,52 @@ func TestDoctorRounds(t *testing.T) {
 		t.Fatalf("journal: %v", got)
 	}
 }
+
+func TestBiographyAndBirthday(t *testing.T) {
+	ctx := context.Background()
+	f := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}}
+	f.set(ctr("1", "plex", "running", "Up 2 hours"), ctr("2", "db", "running", "Up 2 hours"))
+	born := time.Now().AddDate(-1, 0, 0)
+	e, st := newEngine(t, filepath.Join(t.TempDir(), "t.db"), f, Config{
+		StatsInterval: 10 * time.Second,
+		FirstSeen: func(name string) time.Time {
+			if name == "plex" {
+				return born
+			}
+			return time.Time{}
+		},
+	})
+	e.refresh(ctx, nil)
+	p, _ := e.Fish("plex")
+	if !p.FirstSeen.Equal(born) || p.Birthday != "1 year" {
+		t.Fatalf("plex: first seen %v, birthday %q", p.FirstSeen, p.Birthday)
+	}
+	if d, _ := e.Fish("db"); d.Birthday != "" {
+		t.Errorf("db has a birthday on its first day: %q", d.Birthday)
+	}
+	e.Birthdays(ctx)
+	e.Birthdays(ctx) // once a day only
+	n := 0
+	for _, k := range journalKinds(t, st) {
+		if k == "birthday:plex" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("birthday entries: %d (%v)", n, journalKinds(t, st))
+	}
+
+	// A biography from rollups: today's samples become a daily row.
+	st.AddSamples(ctx, time.Now().Add(-2*time.Minute), map[string]store.Sample{"plex": {CPU: 30, Mem: 3 << 30}, "db": {CPU: 1, Mem: 64 << 20}})
+	e.rollup(ctx, 1)
+	b, ok, err := e.Bio(ctx, "plex")
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if len(b.Days) == 0 || b.Birthday != "1 year" || b.Lifetime.PeakMem != 3<<30 {
+		t.Errorf("bio: %+v", b)
+	}
+	if _, ok, _ := e.Bio(ctx, "nobody"); ok {
+		t.Error("bio for a stranger")
+	}
+}

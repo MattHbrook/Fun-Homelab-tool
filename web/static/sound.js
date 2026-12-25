@@ -6,7 +6,7 @@
 // Browsers only allow audio after a user gesture, so nothing plays until the
 // page has been clicked or tapped at least once.
 
-const UP = new Set(['hatched', 'reborn', 'returned', 'woke', 'recovered', 'thawed', 'filled', 'cured']);
+const UP = new Set(['hatched', 'reborn', 'returned', 'woke', 'recovered', 'thawed', 'filled', 'cured', 'birthday']);
 const DOWN = new Set(['died', 'overate', 'vanished']);
 
 export class Ambience {
