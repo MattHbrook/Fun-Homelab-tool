@@ -19,6 +19,7 @@ import (
 	"github.com/MattHbrook/Tidepool/internal/keeper"
 	"github.com/MattHbrook/Tidepool/internal/store"
 	"github.com/MattHbrook/Tidepool/internal/tank"
+	"github.com/MattHbrook/Tidepool/internal/times"
 )
 
 type fakeTank struct {
@@ -376,5 +377,36 @@ func TestFishWithoutBio(t *testing.T) {
 	rec := do(t, s.Handler(), "GET", "/api/fish/plex", "", nil)
 	if rec.Code != 200 || strings.Contains(rec.Body.String(), `"bio"`) || !strings.Contains(rec.Body.String(), `"fish"`) {
 		t.Errorf("card broke with its bio: %d %s", rec.Code, rec.Body)
+	}
+}
+
+type timesTank struct{ *fakeTank }
+
+func (timesTank) Edition(_ context.Context, date string) (times.Edition, error) {
+	if date == "" {
+		date = "2026-12-24"
+	}
+	return times.Edition{Date: date, Headline: "All quiet on the reef"}, nil
+}
+
+func TestTimes(t *testing.T) {
+	s, ft, _ := setup(t, "", "")
+	s.Static = fstest.MapFS{"index.html": {Data: []byte("tank")}, "times.html": {Data: []byte("<h1>paper</h1>")}}
+	h := s.Handler()
+	if rec := do(t, h, "GET", "/api/times", "", nil); rec.Code != 404 {
+		t.Errorf("no times tank: %d", rec.Code)
+	}
+	s.Tank = timesTank{ft}
+	h = s.Handler()
+	rec := do(t, h, "GET", "/api/times?date=2026-12-20", "", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"date":"2026-12-20"`) {
+		t.Errorf("edition: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, h, "GET", "/api/times?date=yesterday", "", nil); rec.Code != 400 {
+		t.Errorf("bad date: %d", rec.Code)
+	}
+	rec = do(t, h, "GET", "/times", "", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "paper") {
+		t.Errorf("page: %d %s", rec.Code, rec.Body)
 	}
 }

@@ -37,6 +37,7 @@ type Config struct {
 	Seasons          bool          // seasonal decorations in the UI
 	Logs             bool          // show container logs on creature cards
 	Doctor           bool          // Dr. Tidepool's diagnoses
+	Digest           string        // HH:MM to send the Tidepool Times through the notifier; "" = off
 	HAURL            string        // Home Assistant base URL
 	HAToken          string        // long-lived access token (secret)
 	HAPlayers        []string      // media_player ids or globs to follow; empty = all
@@ -171,6 +172,7 @@ func Load(get Getenv) (Config, error) {
 		Seasons:          boolean("TIDEPOOL_SEASONS", true),
 		Logs:             boolean("TIDEPOOL_LOGS", false),
 		Doctor:           boolean("TIDEPOOL_DOCTOR", true),
+		Digest:           strings.TrimSpace(str("TIDEPOOL_DIGEST", "")),
 		HAURL:            strings.TrimRight(str("TIDEPOOL_HA_URL", ""), "/"),
 		HAToken:          strings.TrimSpace(str("TIDEPOOL_HA_TOKEN", "")),
 		HAPlayers:        list("TIDEPOOL_HA_PLAYERS", ""),
@@ -180,6 +182,13 @@ func Load(get Getenv) (Config, error) {
 	hosts, herrs := parseHosts(get("TIDEPOOL_HOSTS"))
 	c.Hosts = hosts
 	errs = append(errs, herrs...)
+	if c.Digest != "" {
+		if _, err := time.Parse("15:04", c.Digest); err != nil {
+			errs = append(errs, fmt.Sprintf("TIDEPOOL_DIGEST: want a time like 08:00, got %q", c.Digest))
+		} else if c.NotifyURL == "" {
+			errs = append(errs, "TIDEPOOL_DIGEST needs TIDEPOOL_NOTIFY_URL to send the paper to")
+		}
+	}
 	if c.NotifyFormat != "json" && c.NotifyFormat != "ntfy" {
 		errs = append(errs, fmt.Sprintf("TIDEPOOL_NOTIFY_FORMAT: must be json or ntfy, got %q", c.NotifyFormat))
 	}

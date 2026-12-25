@@ -83,6 +83,10 @@ CREATE TABLE IF NOT EXISTS daily (
 	PRIMARY KEY (key, day)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS daily_day ON daily(day);
+CREATE TABLE IF NOT EXISTS moods (
+	ts    INTEGER PRIMARY KEY,
+	score INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (
 	k TEXT PRIMARY KEY,
 	v TEXT NOT NULL
@@ -377,6 +381,9 @@ func (s *Store) Prune(ctx context.Context, now time.Time, sampleKeep, journalKee
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM journal WHERE ts<?`, unix(now.Add(-journalKeep))); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM moods WHERE ts<?`, unix(now.Add(-journalKeep))); err != nil {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM daily WHERE day<?`, now.AddDate(-1, 0, -1).Format(DayFormat)); err != nil {
@@ -677,4 +684,67 @@ func (s *Store) Days(ctx context.Context, key, sinceDay string) (map[string][]Da
 		out[d.Key] = append(out[d.Key], d)
 	}
 	return out, rows.Err()
+}
+
+// MoodPoint is the tank's water clarity at a moment.
+type MoodPoint struct {
+	Time  time.Time `json:"t"`
+	Score int       `json:"score"`
+}
+
+// AddMood records the water clarity (kept as long as the journal).
+func (s *Store) AddMood(ctx context.Context, t time.Time, score int) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO moods (ts,score) VALUES (?,?)`, unix(t.Truncate(time.Minute)), score)
+	return err
+}
+
+// Moods returns water clarity readings in [from, to), oldest first.
+func (s *Store) Moods(ctx context.Context, from, to time.Time) ([]MoodPoint, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT ts,score FROM moods WHERE ts>=? AND ts<? ORDER BY ts`, unix(from), unix(to))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []MoodPoint{}
+	for rows.Next() {
+		var ms int64
+		var p MoodPoint
+		if err := rows.Scan(&ms, &p.Score); err != nil {
+			return nil, err
+		}
+		p.Time = fromUnix(ms)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// JournalBetween returns entries in [from, to), oldest first.
+func (s *Store) JournalBetween(ctx context.Context, from, to time.Time, limit int) ([]tank.Entry, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,ts,key,nickname,species,kind,severity,title,detail
+		FROM journal WHERE ts>=? AND ts<? ORDER BY ts, id LIMIT ?`, unix(from), unix(to), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []tank.Entry{}
+	for rows.Next() {
+		var e tank.Entry
+		var ms int64
+		if err := rows.Scan(&e.ID, &ms, &e.Key, &e.Nickname, &e.Species, &e.Kind, &e.Severity, &e.Title, &e.Detail); err != nil {
+			return nil, err
+		}
+		e.Time = fromUnix(ms)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// FirstEntry is the time of the oldest journal entry (zero if none): the
+// tank's first day, for numbering newspaper issues.
+func (s *Store) FirstEntry(ctx context.Context) (time.Time, error) {
+	var ms sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, `SELECT MIN(ts) FROM journal`).Scan(&ms); err != nil {
+		return time.Time{}, err
+	}
+	return fromUnix(ms.Int64), nil
 }

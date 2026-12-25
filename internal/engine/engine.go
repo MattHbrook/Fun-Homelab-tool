@@ -133,6 +133,7 @@ type Engine struct {
 	bootstrap  bool
 	filled     bool
 	lastSample time.Time
+	lastMood   time.Time // last water clarity reading saved (for the Times)
 	music      *ha.Track
 	decor      []ha.Decor
 
@@ -806,6 +807,12 @@ func (e *Engine) sampleStats(ctx context.Context) {
 	if doSample {
 		e.lastSample = now
 	}
+	// Water clarity is only recorded with creatures in the tank: an empty
+	// tank (or Docker being away) leaves a gap in the chart, not a false low.
+	doMood := doSample && now.Sub(e.lastMood) >= 5*time.Minute && len(snap.Fish) > 0
+	if doMood {
+		e.lastMood = now
+	}
 	e.mu.Unlock()
 
 	if doSample {
@@ -817,6 +824,11 @@ func (e *Engine) sampleStats(ctx context.Context) {
 		}
 		if err := e.st.AddSamples(ctx, now, pts); err != nil {
 			e.log.Warn("save samples", "err", err)
+		}
+		if doMood {
+			if err := e.st.AddMood(ctx, now, snap.Mood.Score); err != nil {
+				e.log.Warn("save mood", "err", err)
+			}
 		}
 	}
 	e.publish(Update{Snapshot: &snap})

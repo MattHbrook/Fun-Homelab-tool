@@ -28,6 +28,7 @@ import (
 	"github.com/MattHbrook/Tidepool/internal/server"
 	"github.com/MattHbrook/Tidepool/internal/store"
 	"github.com/MattHbrook/Tidepool/internal/tank"
+	"github.com/MattHbrook/Tidepool/internal/times"
 	"github.com/MattHbrook/Tidepool/web"
 )
 
@@ -208,6 +209,9 @@ func run() error {
 
 	engErr := make(chan error, 1)
 	go func() { engErr <- eng.Run(ctx) }()
+	if cfg.Digest != "" && n != nil {
+		go deliverPaper(ctx, cfg.Digest, eng, n, log)
+	}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -224,4 +228,29 @@ func run() error {
 	}
 	log.Info("tidepool drained; goodbye")
 	return nil
+}
+
+// deliverPaper sends the Tidepool Times through the notifier every day at
+// hh:mm local time (TIDEPOOL_DIGEST). A morning digest carries yesterday's
+// full paper; a failed write or send is retried a few times.
+func deliverPaper(ctx context.Context, at string, eng *engine.Engine, n *notify.Notifier, log *slog.Logger) {
+	hh, mm, err := times.ParseClock(at)
+	if err != nil {
+		log.Warn("digest", "err", err)
+		return
+	}
+	log.Info("morning paper enabled", "at", at)
+	p := &times.Paperboy{
+		HH: hh, MM: mm, Retries: 3, RetryEvery: 5 * time.Minute, Log: log,
+		Now:   time.Now,
+		Sleep: times.Sleep,
+		Write: eng.Edition,
+		Send: func(ctx context.Context, ed times.Edition) error {
+			sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			return n.Digest(sctx, fmt.Sprintf("%s · %s", ed.Masthead, ed.Dateline),
+				ed.Headline+". "+ed.Dek, "/times?date="+ed.Date, time.Now())
+		},
+	}
+	p.Run(ctx)
 }

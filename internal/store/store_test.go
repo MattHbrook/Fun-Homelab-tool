@@ -321,3 +321,33 @@ func TestPruneDailyAndMarkers(t *testing.T) {
 		t.Error("other meta pruned")
 	}
 }
+
+func TestMoodsAndJournalBetween(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	base := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
+	for i, sc := range []int{90, 80, 70} {
+		if err := s.AddMood(ctx, base.Add(time.Duration(i)*time.Hour), sc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ms, err := s.Moods(ctx, base, base.Add(2*time.Hour))
+	if err != nil || len(ms) != 2 || ms[0].Score != 90 || ms[1].Score != 80 {
+		t.Fatalf("moods: %+v %v", ms, err)
+	}
+	if first, _ := s.FirstEntry(ctx); !first.IsZero() {
+		t.Errorf("empty journal has a first entry: %v", first)
+	}
+	s.AddEntries(ctx, []tank.Entry{
+		{Time: base.Add(-time.Minute), Key: "a", Kind: "x"},
+		{Time: base.Add(time.Hour), Key: "b", Kind: "y"},
+		{Time: base.Add(25 * time.Hour), Key: "c", Kind: "z"},
+	})
+	es, err := s.JournalBetween(ctx, base, base.Add(24*time.Hour), 10)
+	if err != nil || len(es) != 1 || es[0].Key != "b" {
+		t.Errorf("between: %+v %v", es, err)
+	}
+	if first, _ := s.FirstEntry(ctx); !first.Equal(base.Add(-time.Minute)) {
+		t.Errorf("first: %v", first)
+	}
+}

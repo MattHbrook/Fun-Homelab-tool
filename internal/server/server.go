@@ -25,6 +25,7 @@ import (
 	"github.com/MattHbrook/Tidepool/internal/keeper"
 	"github.com/MattHbrook/Tidepool/internal/store"
 	"github.com/MattHbrook/Tidepool/internal/tank"
+	"github.com/MattHbrook/Tidepool/internal/times"
 )
 
 // Tank is the part of the engine the server needs (an interface for tests).
@@ -50,6 +51,11 @@ type ClinicTank interface {
 // BioTank is implemented by tanks that keep creature biographies.
 type BioTank interface {
 	Bio(ctx context.Context, key string) (bio.Bio, bool, error)
+}
+
+// TimesTank is implemented by tanks that write the Tidepool Times.
+type TimesTank interface {
+	Edition(ctx context.Context, date string) (times.Edition, error)
 }
 
 // Server holds dependencies.
@@ -119,9 +125,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/fish/{key}/nickname", s.nickname)
 	mux.HandleFunc("GET /api/fish/{key}/logs", s.logs)
 	mux.HandleFunc("GET /api/clinic", s.clinic)
+	mux.HandleFunc("GET /api/times", s.times)
+	static := s.static()
+	// The newspaper page; it loads its edition from /api/times.
+	mux.HandleFunc("GET /times", func(w http.ResponseWriter, r *http.Request) {
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/times.html"
+		static.ServeHTTP(w, r2)
+	})
 	mux.HandleFunc("GET /api/ha", s.ha)
 	mux.HandleFunc("GET /api/about", s.about)
-	mux.Handle("GET /", s.static())
+	mux.Handle("GET /", static)
 	return s.middleware(mux)
 }
 
@@ -350,6 +364,29 @@ func (s *Server) fish(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// times returns a day's edition of the Tidepool Times (?date=YYYY-MM-DD,
+// default today).
+func (s *Server) times(w http.ResponseWriter, r *http.Request) {
+	tt, ok := s.Tank.(TimesTank)
+	if !ok {
+		writeErr(w, http.StatusNotFound, "no newspaper here")
+		return
+	}
+	date := r.URL.Query().Get("date")
+	if date != "" {
+		if _, err := time.Parse(store.DayFormat, date); err != nil {
+			writeErr(w, http.StatusBadRequest, "date: want YYYY-MM-DD")
+			return
+		}
+	}
+	ed, err := tt.Edition(r.Context(), date)
+	if err != nil {
+		s.fail(w, "writing the paper", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ed)
 }
 
 // clinic lists every open diagnosis, worst first, and when the doctor last

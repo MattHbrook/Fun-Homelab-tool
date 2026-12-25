@@ -96,3 +96,36 @@ func TestSendReportsHTTPErrors(t *testing.T) {
 		t.Fatal("non-2xx should be an error")
 	}
 }
+
+func TestDigest(t *testing.T) {
+	var got *http.Request
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r
+		body, _ = io.ReadAll(r.Body)
+	}))
+	defer srv.Close()
+	// The kind filter doesn't apply: TIDEPOOL_DIGEST is the opt-in.
+	n := New(srv.URL, "json", []string{"sick"}, time.Hour, "http://nas:8765", nil)
+	if err := n.Digest(context.Background(), "The Tidepool Times", "All quiet on the reef", "/times?date=2026-12-24", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var p Payload
+	if err := json.Unmarshal(body, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Kind != KindDigest || p.Title != "The Tidepool Times" || p.URL != "http://nas:8765/times?date=2026-12-24" || p.Fish != "" {
+		t.Errorf("payload: %+v", p)
+	}
+	n = New(srv.URL, "ntfy", nil, 0, "http://nas:8765", nil)
+	if err := n.Digest(context.Background(), "The Tidepool Times", "All quiet", "/times", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "All quiet" || got.Header.Get("Click") != "http://nas:8765/times" || got.Header.Get("Tags") != "newspaper,tropical_fish" {
+		t.Errorf("ntfy: %v %q", got.Header, body)
+	}
+	var none *Notifier
+	if err := none.Digest(context.Background(), "", "", "", time.Now()); err != nil {
+		t.Error(err)
+	}
+}

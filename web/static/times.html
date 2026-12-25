@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4eee2">
+  <title>The Tidepool Times</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="times.css">
+</head>
+<body>
+  <nav class="paper-nav" aria-label="Editions">
+    <a href="./" class="back">← Back to the tank</a>
+    <span class="spacer"></span>
+    <a id="prev" href="#" hidden>← Previous day</a>
+    <input type="date" id="pick" aria-label="Pick a date">
+    <a id="next" href="#" hidden>Next day →</a>
+    <button type="button" id="print">Print</button>
+  </nav>
+  <main class="paper" id="paper" aria-live="polite">
+    <p class="loading">Hot off the press…</p>
+  </main>
+  <script type="module" src="times.js"></script>
+</body>
+</html>

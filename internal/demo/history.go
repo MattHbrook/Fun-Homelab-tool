@@ -164,6 +164,25 @@ func (s *Source) Backfill(ctx context.Context, st *store.Store, now time.Time) e
 	if err := st.PutDays(ctx, s.pastDays(now)); err != nil {
 		return err
 	}
+	// Water clarity: mostly clear, clouding over when Music Assistant fell
+	// over after its update and around the nightly restarts.
+	trouble := []time.Time{}
+	for _, e := range entries {
+		if e.Severity == tank.SevBad || e.Severity == tank.SevWarn {
+			trouble = append(trouble, e.Time)
+		}
+	}
+	for t := now.Add(-36 * time.Hour).Truncate(5 * time.Minute); t.Before(now); t = t.Add(5 * time.Minute) {
+		score := 92 + 3*math.Sin(float64(t.Unix())/5400)
+		for _, tt := range trouble {
+			if d := t.Sub(tt); d >= 0 && d < time.Hour {
+				score -= 18 * (1 - d.Hours())
+			}
+		}
+		if err := st.AddMood(ctx, t, int(score)); err != nil {
+			return err
+		}
+	}
 	return st.SetMeta(ctx, historyMeta, now.UTC().Format(time.RFC3339))
 }
 
