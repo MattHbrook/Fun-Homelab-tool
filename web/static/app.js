@@ -318,6 +318,7 @@ function openTab(tab) {
   if (tab === 'creatures') { renderCreatures(); if (window.innerWidth > 720) setTimeout(() => $('#search').focus(), 50); }
   if (tab === 'records') renderRecords();
   if (tab === 'clinic') renderClinic();
+  if (tab === 'ask') { renderAskChips(); if (window.innerWidth > 720) setTimeout(() => $('#ask-q').focus(), 50); else if (state.askFish) tank.setHighlight(state.askFish); }
   if (tab === 'guide') renderGuide();
   if (window.innerWidth <= 720) closeCard();
 }
@@ -389,6 +390,52 @@ $$('#journal-filters button').forEach(b => b.addEventListener('click', () => {
   state.journalSev = b.dataset.sev;
   loadJournal(false);
 }));
+
+// ---------- ask the tank ----------
+const ASK_EXAMPLES = ['What happened last night?', 'Who restarted the most this week?', "Who's using the most memory?", 'Is anything wrong?', 'What updated this week?', "Who's been here longest?"];
+function renderAskChips(suggest) {
+  const recent = store.get('askRecent', []);
+  const chip = q => el('button', { type: 'button', text: q, onclick: () => askTank(q) });
+  const kids = [];
+  if (recent.length) kids.push(el('h3', { text: 'You asked' }), ...recent.map(chip));
+  kids.push(el('h3', { text: 'Try asking' }), ...(suggest && suggest.length ? suggest : ASK_EXAMPLES).filter(q => !recent.some(r => r.toLowerCase() === q.toLowerCase())).map(chip));
+  put($('#ask-chips'), ...kids);
+}
+async function askTank(q) {
+  q = q.trim();
+  if (!q) return;
+  $('#ask-q').value = q;
+  const box = $('#ask-answer');
+  put(box, el('p', { class: 'ask-reply thinking', text: 'Thinking it over…' }));
+  let a;
+  try {
+    const res = await fetch('api/ask?q=' + encodeURIComponent(q));
+    a = await res.json();
+    if (!res.ok) throw new Error(a.error || res.statusText);
+  } catch (e) {
+    put(box, el('p', { class: 'ask-reply', text: `I couldn't answer that: ${e.message}` }));
+    return;
+  }
+  if (a.intent !== 'unknown' && a.intent !== 'help') {
+    store.set('askRecent', [q, ...store.get('askRecent', []).filter(x => x.toLowerCase() !== q.toLowerCase())].slice(0, 4));
+  }
+  const lines = (a.lines || []).map(l => el('li', {
+    class: 'entry', title: l.time ? new Date(l.time).toLocaleString() : '',
+    onclick: () => l.key && state.byKey.has(l.key) && openCard(l.key),
+  },
+  el('i', { class: `sev ${l.severity || 'info'}` }),
+  el('span', { class: 'title', text: l.text }),
+  l.time ? el('time', { datetime: l.time, text: ago(l.time) }) : el('time'),
+  l.detail ? el('span', { class: 'detail', text: l.detail }) : null));
+  put(box,
+    el('p', { class: 'ask-said', text: `“${a.question}”` }),
+    el('p', { class: 'ask-reply', text: a.text }),
+    lines.length ? el('ol', { class: 'journal compact' }, lines) : null);
+  state.askFish = a.fish && a.fish.length ? new Set(a.fish) : null;
+  tank.setHighlight(state.askFish);
+  renderAskChips(a.suggest);
+}
+$('#ask-form').addEventListener('submit', ev => { ev.preventDefault(); askTank($('#ask-q').value); });
 
 // ---------- creatures list ----------
 function matches(f, q) {
@@ -593,11 +640,12 @@ async function renderGuide() {
     el('ul', { class: 'tips' },
       el('li', {}, 'Tap open water to drop food. Hungry creatures come to eat.'),
       el('li', {}, 'Tap a creature to see its stats, history, and to rename it.'),
-      el('li', {}, 'Keys: ', el('kbd', { text: 'J' }), ' journal, ', el('kbd', { text: 'C' }), ' creatures, ', el('kbd', { text: 'R' }), ' records, ', el('kbd', { text: 'D' }), ' clinic, ', el('kbd', { text: 'T' }), ' the Times, ',
+      el('li', {}, 'Keys: ', el('kbd', { text: 'J' }), ' journal, ', el('kbd', { text: 'C' }), ' creatures, ', el('kbd', { text: 'R' }), ' records, ', el('kbd', { text: 'A' }), ' ask, ', el('kbd', { text: 'D' }), ' clinic, ', el('kbd', { text: 'T' }), ' the Times, ',
         el('kbd', { text: 'L' }), ' name tags, ', el('kbd', { text: 'S' }), ' sound, ', el('kbd', { text: 'F' }), ' fullscreen, ', el('kbd', { text: '/' }), ' search, ', el('kbd', { text: 'Esc' }), ' close.'),
       el('li', {}, 'Add ', el('code', { text: '?kiosk' }), ' to the URL for a wall tablet: no buttons, a clock, auto-hiding chrome.'),
       el('li', {}, 'The little striped fish with a head mirror is Dr. Tidepool. It visits anyone with an open diagnosis (the ',
         el('b', { text: '+' }), ' badge). Open the Clinic to read the notes.'),
+      el('li', {}, 'Ask the tank (A) in plain words: "what happened last night?", "who restarted the most this week?", "is plex ok?". The answer lights up the creatures it is about.'),
       el('li', {}, 'The ', el('a', { href: 'times' }, 'Tidepool Times'), ' is a daily newspaper of the tank: what happened overnight, the clinic, records and a creature of the day. Back issues by date.'),
       el('li', {}, 'Creatures earn personalities from their history (Night owl, Rock solid, Glutton...), shown on their card. On anniversaries in the tank they wear a party hat.'),
       el('li', {}, 'Search understands ', el('code', { text: 'is:sick' }), ', ', el('code', { text: 'is:patient' }), ', ', el('code', { text: 'species:crab' }), ', ', el('code', { text: 'project:immich' }), ', ', el('code', { text: 'host:mac' }), '.'),
@@ -1009,6 +1057,7 @@ document.addEventListener('keydown', ev => {
   const k = ev.key.toLowerCase();
   if (k === 'escape') { if (state.selected) closeCard(); else closeDrawer(); }
   else if (k === 'j') openTab('journal');
+  else if (k === 'a') { ev.preventDefault(); if (state.tab !== 'ask') openTab('ask'); $('#ask-q').focus(); }
   else if (k === 'c') openTab('creatures');
   else if (k === 'r') openTab('records');
   else if (k === 'd') openTab('clinic');

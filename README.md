@@ -96,6 +96,15 @@ the sand). The water turned murky because the tank's mood dropped.
   party hat, sheds the odd puff of confetti and gets a journal line
   (`birthday`). Age counts from the first time Tidepool saw a container with
   that name, so a container recreated under the same name keeps its age.
+- **Ask the tank** (the speech-bubble button, or `A`): ask questions in plain
+  words. Try "what happened last night?", "who restarted the most this week?",
+  "who's using the most memory?", "who worked hardest yesterday?", "is plex ok?",
+  "when did sonarr last update?", "is anything wrong?" or "who's been here
+  longest?". The creatures in the answer light up in the tank, and tapping a
+  line opens that creature's card. Answers come from a small deterministic
+  parser over what Tidepool already records (the snapshot, the last month of
+  journal and daily rollups, and the clinic). There's no language model, and
+  nothing leaves the box.
 - **The Tidepool Times** (`/times`, or the newspaper button, or `T`): a daily
   paper written from the journal. It has a headline, the lead story, what
   happened overnight and during the day, notes from the clinic, comings and
@@ -524,6 +533,7 @@ All JSON. Paths are relative, so it also works behind a reverse proxy sub-path.
 | `GET /api/clinic` | `{"enabled", "checkedAt", "diagnoses": [...]}`: every open diagnosis, worst first. Each has `key`, `code`, `severity`, `title`, `summary`, `evidence`, `advice`, `fix`, `fixNote`, `since`. |
 | `GET /api/fish/{name}/logs?tail=50` | Server-Sent Events: `line` (`{t, s, text}`), then `end` or `failed`. Only with `TIDEPOOL_LOGS=true`; at most 8 open at once. |
 | `PUT /api/fish/{name}/nickname` | Body `{"nickname":"..."}` (`application/json`, max 40 chars; empty resets). |
+| `GET /api/ask?q=…` | Answer a plain-English question (up to 200 characters): `text`, `lines`, `fish` (keys to highlight), `intent` and `suggest`. |
 | `GET /api/times?date=YYYY-MM-DD` | One day's edition of the Tidepool Times (default today): `headline`, `dek`, `lead`, `overnight`, `daytime`, `clinic`, `changes`, `birthdays`, `records`, `featured`, `clarity`. |
 | `GET /times` | The newspaper page. |
 | `GET /api/ha` | Home Assistant summary (above). |

@@ -513,3 +513,35 @@ func TestBiographyAndBirthday(t *testing.T) {
 		t.Error("bio for a stranger")
 	}
 }
+
+func TestEditionAndAsk(t *testing.T) {
+	ctx := context.Background()
+	f := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}}
+	f.set(ctr("1", "plex", "running", "Up 2 hours"))
+	e, st := newEngine(t, filepath.Join(t.TempDir(), "t.db"), f, Config{StatsInterval: 10 * time.Second, ShowStopped: true})
+	e.refresh(ctx, nil)
+	f.set(ctr("1", "plex", "exited", "Exited (0) 1 second ago"))
+	e.refresh(ctx, nil)
+	if err := st.AddMood(ctx, time.Now(), 77); err != nil {
+		t.Fatal(err)
+	}
+
+	ed, err := e.Edition(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ed.Today || ed.Events != 1 || ed.Clarity.Avg != 77 || len(ed.Daytime)+len(ed.Overnight) != 1 {
+		t.Errorf("edition: today %v events %d clarity %+v headline %q", ed.Today, ed.Events, ed.Clarity, ed.Headline)
+	}
+	if _, err := e.Edition(ctx, "24/12/2026"); err == nil {
+		t.Error("bad date accepted")
+	}
+	if old, err := e.Edition(ctx, "2020-01-01"); err != nil || old.Events != 0 || old.Today {
+		t.Errorf("old edition: %+v %v", old, err)
+	}
+
+	a, err := e.Ask(ctx, "is anyone down?")
+	if err != nil || a.Intent != "condition" || len(a.Fish) != 1 || a.Fish[0] != "plex" {
+		t.Errorf("ask: %+v %v", a, err)
+	}
+}
