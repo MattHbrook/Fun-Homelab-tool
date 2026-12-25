@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -127,5 +130,53 @@ func TestDigest(t *testing.T) {
 	var none *Notifier
 	if err := none.Digest(context.Background(), "", "", "", time.Now()); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestFailuresNeverLogTheWebhookPath(t *testing.T) {
+	// Nothing listens here, so the POST fails with a dial error.
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	addr := ln.Addr().String()
+	ln.Close()
+	n := New("http://"+addr+"/api/webhook/SECRET-ID", "json", nil, 0, "", nil)
+	err := n.Send(context.Background(), entry)
+	if err == nil || strings.Contains(err.Error(), "SECRET-ID") || !strings.Contains(err.Error(), addr) {
+		t.Fatalf("error should name the host but not the secret path: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) }))
+	defer srv.Close()
+	n = New(srv.URL+"/hook/SECRET-ID", "ntfy", nil, 0, "", nil)
+	if err := n.Send(context.Background(), entry); err == nil || strings.Contains(err.Error(), "SECRET-ID") {
+		t.Fatalf("status error leaks the path: %v", err)
+	}
+}
+
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	var internalHit atomic.Bool
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { internalHit.Store(true) }))
+	defer internal.Close()
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, internal.URL+"/containers/json", http.StatusFound)
+	}))
+	defer hook.Close()
+	n := New(hook.URL+"/hook", "json", nil, 0, "", nil)
+	err := n.Send(context.Background(), entry)
+	if err == nil || !strings.Contains(err.Error(), "redirected") {
+		t.Fatalf("a redirect should be reported, got %v", err)
+	}
+	if internalHit.Load() {
+		t.Fatal("the notifier followed a redirect to another host")
+	}
+}
+
+func TestRedact(t *testing.T) {
+	for in, want := range map[string]string{
+		"http://homeassistant.local:8123/api/webhook/abc": "http://homeassistant.local:8123/…",
+		"https://ntfy.sh/my-secret-topic":                 "https://ntfy.sh/…",
+		"::not a url":                                     "the webhook",
+	} {
+		if got := Redact(in); got != want {
+			t.Errorf("Redact(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

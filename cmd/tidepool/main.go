@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -31,6 +32,9 @@ import (
 	"github.com/MattHbrook/Tidepool/internal/times"
 	"github.com/MattHbrook/Tidepool/web"
 )
+
+// maxConns caps open HTTP connections (about 10 KB each when idle).
+const maxConns = 512
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
@@ -191,8 +195,13 @@ func run() error {
 		go demo.Decor(ctx, eng.SetDecor)
 	}
 
+	hostNames := append([]string(nil), cfg.AllowedHosts...)
+	if u, err := url.Parse(cfg.BaseURL); err == nil && u.Host != "" {
+		hostNames = append(hostNames, u.Host)
+	}
 	srv := &server.Server{
-		Tank: eng, Store: st, Static: web.Static(), User: cfg.BasicAuthUser, Pass: cfg.BasicAuthPass,
+		Hosts: server.NewHostPolicy(hostNames...),
+		Tank:  eng, Store: st, Static: web.Static(), User: cfg.BasicAuthUser, Pass: cfg.BasicAuthPass,
 		Log: log, Version: version, Logs: cfg.Logs, NoDoctor: !cfg.Doctor,
 		Settings: map[string]any{
 			"tankName": cfg.TankName, "demo": cfg.Demo, "pollInterval": cfg.PollInterval.String(),
@@ -205,6 +214,12 @@ func run() error {
 		Addr:              cfg.Listen,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       90 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+	}
+	ln, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return err
 	}
 
 	engErr := make(chan error, 1)
@@ -220,7 +235,7 @@ func run() error {
 	}()
 
 	log.Info("tidepool is swimming", "version", version, "listen", cfg.Listen, "docker", cfg.DockerHost, "data", cfg.DataDir)
-	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := httpSrv.Serve(server.LimitListener(ln, maxConns)); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	if err := <-engErr; err != nil {

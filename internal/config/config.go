@@ -34,6 +34,7 @@ type Config struct {
 	TZ               string
 	LogLevel         string
 	BaseURL          string        // public URL, used in notification links
+	AllowedHosts     []string      // extra Host names the UI answers to without auth; "*" = any
 	Seasons          bool          // seasonal decorations in the UI
 	Logs             bool          // show container logs on creature cards
 	Doctor           bool          // Dr. Tidepool's diagnoses
@@ -169,6 +170,7 @@ func Load(get Getenv) (Config, error) {
 		TZ:               str("TZ", ""),
 		LogLevel:         strings.ToLower(str("TIDEPOOL_LOG_LEVEL", "info")),
 		BaseURL:          strings.TrimRight(str("TIDEPOOL_BASE_URL", ""), "/"),
+		AllowedHosts:     list("TIDEPOOL_ALLOWED_HOSTS", ""),
 		Seasons:          boolean("TIDEPOOL_SEASONS", true),
 		Logs:             boolean("TIDEPOOL_LOGS", false),
 		Doctor:           boolean("TIDEPOOL_DOCTOR", true),

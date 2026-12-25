@@ -354,3 +354,35 @@ func TestClassifyWholeWords(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanLabel(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		max  int
+		want string
+	}{
+		{"  Sir   Plex ", 40, "Sir Plex"},
+		{"Plex\u202egnp.exe", 40, "Plexgnp.exe"},
+		{"a\r\nX-Injected: yes", 40, "a X-Injected: yes"},
+		{"zero\u200fwidth\u2066marks\u2069", 40, "zerowidthmarks"},
+		{"<img src=x onerror=alert(1)>", 40, "<img src=x onerror=alert(1)>"}, // escaping is the renderer's job
+		{strings.Repeat("A", 200000), 40, strings.Repeat("A", 40)},
+		{"Ünïcödé fïsh 🐠", 40, "Ünïcödé fïsh 🐠"},
+		{"emoji🐠🐠🐠", 6, "emoji🐠"},
+	} {
+		if got := CleanLabel(c.in, c.max); got != c.want {
+			t.Errorf("CleanLabel(%.30q) = %.60q, want %.60q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestDeriveCapsLabelNickname(t *testing.T) {
+	o := Observation{Name: "evil", Labels: map[string]string{
+		"tidepool.nickname":          strings.Repeat("x", 5000),
+		"com.docker.compose.project": "proj\u202e" + strings.Repeat("p", 500),
+	}}
+	f := Derive(o, "", time.Time{}, 0, 0)
+	if len([]rune(f.Nickname)) != MaxNickname || len([]rune(f.Project)) != 64 || strings.ContainsRune(f.Project, 0x202e) {
+		t.Fatalf("nickname %d runes, project %q", len([]rune(f.Nickname)), f.Project)
+	}
+}

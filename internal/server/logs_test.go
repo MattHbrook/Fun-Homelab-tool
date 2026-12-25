@@ -101,7 +101,8 @@ func TestLogsStream(t *testing.T) {
 	resp2, _ := http.Get(srv.URL + "/api/fish/db/logs")
 	got2 := strings.Join(readSSE(t, bufio.NewReader(resp2.Body)), "\n")
 	resp2.Body.Close()
-	if !strings.Contains(got2, "event: failed") || !strings.Contains(got2, "daemon went away") || lt.tail != 50 {
+	// The internal error stays in the server log, not the browser.
+	if !strings.Contains(got2, "event: failed") || strings.Contains(got2, "daemon went away") || lt.tail != 50 {
 		t.Errorf("failure stream: %s (tail %d)", got2, lt.tail)
 	}
 

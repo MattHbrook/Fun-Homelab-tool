@@ -4,7 +4,6 @@ package server
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -76,6 +75,12 @@ type Server struct {
 	Settings map[string]any // non-secret settings shown in the UI
 	Logs     bool           // serve /api/fish/{key}/logs (TIDEPOOL_LOGS)
 	NoDoctor bool           // TIDEPOOL_DOCTOR=false
+	// Hosts guards against DNS rebinding when basic auth is off (see
+	// HostPolicy). nil answers any Host.
+	Hosts *HostPolicy
+
+	auth        *authGate
+	streamsByIP perClient
 
 	logSlots    chan struct{} // caps concurrent log streams
 	streamSlots chan struct{} // caps concurrent tank streams
@@ -122,6 +127,9 @@ func (s *Server) Handler() http.Handler {
 	s.logSlots = make(chan struct{}, MaxLogStreams)
 	s.streamSlots = make(chan struct{}, MaxStreams)
 	s.etags = etagsOf(s.Static)
+	if s.User != "" {
+		s.auth = newAuthGate(s.User, s.Pass)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /api/tank", s.tank)
@@ -146,21 +154,38 @@ func (s *Server) Handler() http.Handler {
 	return s.middleware(mux)
 }
 
+// csp allows only the page's own scripts and connections, and nobody may
+// frame it, set a <base> or post a form elsewhere.
+const csp = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; " +
+	"frame-ancestors 'self'; base-uri 'none'; form-action 'self'; object-src 'none'"
+
 func (s *Server) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Frame-Options", "SAMEORIGIN")
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'")
-		if r.URL.Path != "/healthz" && s.User != "" {
-			u, p, ok := r.BasicAuth()
-			if !ok || subtle.ConstantTimeCompare([]byte(u), []byte(s.User)) != 1 ||
-				subtle.ConstantTimeCompare([]byte(p), []byte(s.Pass)) != 1 {
-				h.Set("WWW-Authenticate", `Basic realm="Tidepool", charset="UTF-8"`)
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
+		h.Set("Content-Security-Policy", csp)
+		if r.URL.Path == "/healthz" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if s.auth != nil {
+			if _, _, sent := r.BasicAuth(); sent && s.auth.busy() {
+				tooMany(w)
 				return
 			}
+			if !s.auth.ok(r) {
+				if logIt, n := s.auth.reject(w, r); logIt && s.Log != nil {
+					s.Log.Warn("wrong basic-auth password", "client", clientIP(r), "failures", n)
+				}
+				return
+			}
+		} else if !s.Hosts.Allowed(r.Host) {
+			// With a password, a rebinding page can't get in anyway.
+			http.Error(w, "Tidepool doesn't answer to the name "+strconv.Quote(r.Host)+
+				". If that's yours, add it to TIDEPOOL_ALLOWED_HOSTS (or turn on basic auth).", http.StatusMisdirectedRequest)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -185,6 +210,11 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 			s.Log.Warn("healthcheck: database", "err", err)
 		}
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "database unavailable"})
+		return
+	}
+	if s.auth != nil {
+		// Unauthenticated: with a password set, say nothing about the tank.
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
 	snap := s.Tank.Snapshot()
@@ -222,6 +252,12 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusServiceUnavailable, "too many open tank streams")
 		return
 	}
+	ip := clientIP(r)
+	if !s.streamsByIP.acquire(ip, MaxStreamsPerClient) {
+		writeErr(w, http.StatusTooManyRequests, "too many open tank streams from this address")
+		return
+	}
+	defer s.streamsByIP.release(ip)
 
 	updates, cancel := s.Tank.Subscribe()
 	defer cancel()
@@ -465,7 +501,10 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "no such creature")
 		return
 	} else if err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
+		if s.Log != nil {
+			s.Log.Warn("opening logs", "fish", r.PathValue("key"), "err", err)
+		}
+		writeErr(w, http.StatusNotFound, "can't read this creature's logs")
 		return
 	}
 	h := w.Header()
@@ -487,7 +526,10 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 		case l, ok := <-lines:
 			if !ok {
 				if err := <-errs; err != nil && ctx.Err() == nil {
-					send("failed", map[string]string{"error": err.Error()})
+					if s.Log != nil {
+						s.Log.Warn("reading logs", "fish", r.PathValue("key"), "err", err)
+					}
+					send("failed", map[string]string{"error": "the log stream broke off; see the Tidepool logs"})
 				} else {
 					send("end", map[string]string{})
 				}
@@ -513,7 +555,7 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 }
 
 // MaxNickname is the longest nickname accepted, in characters.
-const MaxNickname = 40
+const MaxNickname = tank.MaxNickname
 
 func (s *Server) nickname(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
@@ -528,11 +570,11 @@ func (s *Server) nickname(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	nick := strings.Join(strings.Fields(body.Nickname), " ")
-	if utf8.RuneCountInString(nick) > MaxNickname {
+	if utf8.RuneCountInString(strings.TrimSpace(body.Nickname)) > MaxNickname {
 		writeErr(w, http.StatusBadRequest, "nickname too long (max 40 characters)")
 		return
 	}
+	nick := tank.CleanLabel(body.Nickname, MaxNickname)
 	key := r.PathValue("key")
 	if _, ok := s.Tank.Fish(key); !ok {
 		writeErr(w, http.StatusNotFound, "no such creature")
