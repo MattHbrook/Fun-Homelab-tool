@@ -318,7 +318,7 @@ function openTab(tab) {
   if (tab === 'creatures') { renderCreatures(); if (window.innerWidth > 720) setTimeout(() => $('#search').focus(), 50); }
   if (tab === 'records') renderRecords();
   if (tab === 'clinic') renderClinic();
-  if (tab === 'ask') { renderAskChips(); if (window.innerWidth > 720) setTimeout(() => $('#ask-q').focus(), 50); else if (state.askFish) tank.setHighlight(state.askFish); }
+  if (tab === 'ask') { renderAskChips(); tank.setHighlight(state.askFish || null); if (window.innerWidth > 720) setTimeout(() => $('#ask-q').focus(), 50); }
   if (tab === 'guide') renderGuide();
   if (window.innerWidth <= 720) closeCard();
 }

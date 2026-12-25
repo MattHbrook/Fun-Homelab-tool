@@ -13,7 +13,7 @@ import (
 func (e *Engine) Ask(ctx context.Context, q string) (ask.Answer, error) {
 	now := e.now().In(time.Local)
 	from := now.AddDate(0, 0, -31)
-	journal, err := e.st.JournalBetween(ctx, from, now.Add(time.Minute), 5000)
+	journal, err := e.st.JournalBetween(ctx, from, now.Add(time.Minute), 20000)
 	if err != nil {
 		return ask.Answer{}, err
 	}
@@ -22,5 +22,5 @@ func (e *Engine) Ask(ctx context.Context, q string) (ask.Answer, error) {
 		return ask.Answer{}, err
 	}
 	snap := e.Snapshot()
-	return ask.Ask(q, ask.World{Now: now, Loc: time.Local, Fish: snap.Fish, Journal: journal, Days: days, Clinic: e.Clinic()}), nil
+	return ask.Ask(q, ask.World{Now: now, Loc: time.Local, Fish: snap.Fish, Journal: journal, Days: days, Clinic: e.Clinic(), Since: from}), nil
 }

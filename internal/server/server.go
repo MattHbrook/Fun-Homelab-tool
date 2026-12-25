@@ -381,7 +381,7 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query().Get("q")
-	if len(q) > ask.MaxQuestion {
+	if utf8.RuneCountInString(q) > ask.MaxQuestion {
 		writeErr(w, http.StatusBadRequest, "q: keep it under 200 characters")
 		return
 	}

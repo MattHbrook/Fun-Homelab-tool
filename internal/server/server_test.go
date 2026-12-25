@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -431,5 +432,9 @@ func TestAsk(t *testing.T) {
 	}
 	if rec := do(t, h, "GET", "/api/ask?q="+strings.Repeat("a", 201), "", nil); rec.Code != 400 {
 		t.Errorf("long question: %d", rec.Code)
+	}
+	// The limit counts characters, like the input's maxlength, not bytes.
+	if rec := do(t, h, "GET", "/api/ask?q="+url.QueryEscape(strings.Repeat("é", 150)), "", nil); rec.Code != 200 {
+		t.Errorf("150 accented characters: %d", rec.Code)
 	}
 }

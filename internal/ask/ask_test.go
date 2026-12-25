@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MattHbrook/Tidepool/internal/keeper"
 	"github.com/MattHbrook/Tidepool/internal/store"
@@ -144,5 +145,17 @@ func TestSpan(t *testing.T) {
 		if got := span(d); got != want {
 			t.Errorf("%v: %q, want %q", d, got, want)
 		}
+	}
+}
+
+func TestHistoryWindowAndRunes(t *testing.T) {
+	w := world()
+	w.Since = now.AddDate(0, 0, -31)
+	if a := Ask("who restarted the most ever", w); !strings.Contains(a.Text, "in the last month") {
+		t.Errorf("ever: %q", a.Text)
+	}
+	q := strings.Repeat("é", 250)
+	if a := Ask(q, w); len([]rune(a.Question)) != MaxQuestion || !utf8.ValidString(a.Question) {
+		t.Errorf("rune cap: %d runes, valid %v", len([]rune(a.Question)), utf8.ValidString(a.Question))
 	}
 }

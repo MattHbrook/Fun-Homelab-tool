@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MattHbrook/Tidepool/internal/keeper"
 	"github.com/MattHbrook/Tidepool/internal/store"
@@ -43,6 +44,7 @@ type World struct {
 	Journal []tank.Entry           // the last month or so, any order
 	Days    map[string][]store.Day // daily rollups by key
 	Clinic  []keeper.Diagnosis
+	Since   time.Time // how far back Journal and Days go; zero = all of it
 }
 
 // Line is one row under an answer.
@@ -105,11 +107,18 @@ func Ask(q string, w World) Answer {
 	}
 	w.Now = w.Now.In(w.Loc)
 	q = strings.TrimSpace(q)
-	if len(q) > MaxQuestion {
-		q = q[:MaxQuestion]
+	if utf8.RuneCountInString(q) > MaxQuestion {
+		q = string([]rune(q)[:MaxQuestion])
 	}
 	qq := &query{raw: q, text: " " + normalise(q) + " ", w: w}
 	qq.per = parsePeriod(qq.text, w.Now)
+	// Don't claim to know further back than the history handed in.
+	if !w.Since.IsZero() && qq.per.set && qq.per.from.Before(w.Since) {
+		qq.per.from = w.Since
+		if qq.per.label == "ever" {
+			qq.per.label = "in the last month"
+		}
+	}
 	qq.fish = qq.named()
 	a := qq.answer()
 	a.Question = q
