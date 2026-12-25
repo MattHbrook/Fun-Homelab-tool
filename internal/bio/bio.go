@@ -40,6 +40,9 @@ type World struct {
 	Now      time.Time
 	Loc      *time.Location
 	Heaviest string // key of the creature with the most memory on average over 30 days
+	// Watched is how many minutes Tidepool was watching, by day. Days not in
+	// it count as fully watched (or watched since midnight, for today).
+	Watched map[string]int
 }
 
 // MaxTraits is how many traits a creature shows.
@@ -48,7 +51,7 @@ const MaxTraits = 4
 // Write builds a biography from a creature's daily history (oldest first)
 // and its recent journal (newest first).
 func Write(f tank.Fish, days []store.Day, journal []tank.Entry, w World) Bio {
-	b := Bio{Traits: []Trait{}, Days: lastN(days, 30), Lifetime: lifetime(days, w.Now, w.Loc)}
+	b := Bio{Traits: []Trait{}, Days: lastN(days, 30), Lifetime: lifetime(days, w.Watched, w.Now, w.Loc)}
 	b.Birthday = Anniversary(f.FirstSeen, w.Now, w.Loc)
 	b.Traits = Traits(f, days, journal, w)
 	return b
@@ -64,7 +67,7 @@ func lastN(days []store.Day, n int) []store.Day {
 	return days
 }
 
-func lifetime(days []store.Day, now time.Time, loc *time.Location) Lifetime {
+func lifetime(days []store.Day, watched map[string]int, now time.Time, loc *time.Location) Lifetime {
 	var l Lifetime
 	var cpuMin float64
 	var up int
@@ -76,9 +79,14 @@ func lifetime(days []store.Day, now time.Time, loc *time.Location) Lifetime {
 	sinceMidnight := local.Hour()*60 + local.Minute()
 	possible := 0 // minutes it could have been up
 	for _, d := range days {
-		if d.Day == today {
+		switch {
+		case watched[d.Day] > 0:
+			// Never less than its own uptime: the two are counted a little
+			// differently (per creature vs. per minute of the tank).
+			possible += max(watched[d.Day], d.UpMin)
+		case d.Day == today:
 			possible += max(1, sinceMidnight)
-		} else {
+		default:
 			possible += 24 * 60
 		}
 		l.Days++

@@ -97,8 +97,12 @@ func (e *Engine) Bio(ctx context.Context, key string) (bio.Bio, bool, error) {
 	if err != nil {
 		return bio.Bio{}, true, err
 	}
+	watched, err := e.st.Watched(ctx, now.In(time.Local).AddDate(-1, 0, 0).Format(store.DayFormat))
+	if err != nil {
+		return bio.Bio{}, true, err
+	}
 	e.mu.RLock()
-	w := bio.World{Now: now, Loc: time.Local, Heaviest: e.heaviest}
+	w := bio.World{Now: now, Loc: time.Local, Heaviest: e.heaviest, Watched: watched}
 	e.mu.RUnlock()
 	return bio.Write(f, days[key], journal, w), true, nil
 }

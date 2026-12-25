@@ -87,6 +87,10 @@ CREATE TABLE IF NOT EXISTS moods (
 	ts    INTEGER PRIMARY KEY,
 	score INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS watched (
+	day     TEXT PRIMARY KEY,
+	minutes INTEGER NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS meta (
 	k TEXT PRIMARY KEY,
 	v TEXT NOT NULL
@@ -386,6 +390,9 @@ func (s *Store) Prune(ctx context.Context, now time.Time, sampleKeep, journalKee
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM moods WHERE ts<?`, unix(now.Add(-journalKeep))); err != nil {
 		return err
 	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM watched WHERE day<?`, now.AddDate(-1, 0, -1).Format(DayFormat)); err != nil {
+		return err
+	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM daily WHERE day<?`, now.AddDate(-1, 0, -1).Format(DayFormat)); err != nil {
 		return err
 	}
@@ -616,6 +623,21 @@ func (s *Store) RollupDay(ctx context.Context, day time.Time, sampleEvery time.D
 	if err := q.Err(); err != nil {
 		return err
 	}
+	// How long Tidepool itself was watching that day: minutes with any
+	// sample at all. Uptime is measured against this, so the hours before
+	// Tidepool was installed, or while it was down, don't count against
+	// anyone.
+	var watched int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT ts/60000) FROM samples WHERE ts>=? AND ts<?`,
+		unix(start), unix(end)).Scan(&watched); err != nil {
+		return err
+	}
+	if watched > 0 {
+		if _, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO watched (day, minutes) VALUES (?, ?)`,
+			start.Format(DayFormat), min(watched*perSample, 24*60)); err != nil {
+			return err
+		}
+	}
 	// A creature with incidents but no samples that day (it was down, or
 	// its samples have aged out) keeps whatever stats the day already has.
 	days := make([]Day, 0, len(rows))
@@ -656,6 +678,26 @@ func (s *Store) PutDays(ctx context.Context, days []Day) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// Watched returns, by day (DayFormat) from sinceDay on, how many minutes
+// Tidepool was watching the tank.
+func (s *Store) Watched(ctx context.Context, sinceDay string) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT day, minutes FROM watched WHERE day>=?`, sinceDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var d string
+		var m int
+		if err := rows.Scan(&d, &m); err != nil {
+			return nil, err
+		}
+		out[d] = m
+	}
+	return out, rows.Err()
 }
 
 // Days returns daily summaries from sinceDay (inclusive, DayFormat) on,

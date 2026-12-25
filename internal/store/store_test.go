@@ -351,3 +351,21 @@ func TestMoodsAndJournalBetween(t *testing.T) {
 		t.Errorf("first: %v", first)
 	}
 }
+
+func TestRollupRecordsWatchedMinutes(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
+	// Tidepool starts at 23:00 and watches two creatures for the last hour.
+	for m := 0; m < 60; m++ {
+		at := day.Add(23*time.Hour + time.Duration(m)*time.Minute)
+		s.AddSamples(ctx, at, map[string]Sample{"a": {CPU: 1}, "b": {CPU: 1}})
+	}
+	if err := s.RollupDay(ctx, day, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	w, err := s.Watched(ctx, "2026-03-01")
+	if err != nil || w["2026-03-02"] != 60 {
+		t.Fatalf("watched = %v, %v", w, err)
+	}
+}

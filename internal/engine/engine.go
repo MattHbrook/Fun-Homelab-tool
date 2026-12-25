@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -368,10 +369,41 @@ func (e *Engine) watchEvents(ctx context.Context) {
 	}
 }
 
+// composeTemp matches the name Compose gives the old container for a moment
+// while it recreates a service ("3f2a9c1b7d4e_plex").
+var composeTemp = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]*:)?[0-9a-f]{12}_(.+)$`)
+
+// undoComposeRename hides Compose's recreate dance. While it recreates a
+// service it renames the old container "<id>_name", starts the new one, then
+// removes the old. Taken literally that's a stranger hatching, the creature
+// vanishing and coming back, and the stranger swimming away. Instead the old
+// container keeps its real name until the new one appears, and then quietly
+// steps aside.
+func undoComposeRename(list []docker.Container) []docker.Container {
+	names := make(map[string]bool, len(list))
+	for _, c := range list {
+		names[c.Name()] = true
+	}
+	out := list[:0:0]
+	for _, c := range list {
+		if m := composeTemp.FindStringSubmatch(c.Name()); m != nil {
+			real := m[1] + m[2]
+			if names[real] {
+				continue // the new container is here: the old one is leaving
+			}
+			c.Names = append([]string{"/" + real}, c.Names...)
+			names[real] = true
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
 func (e *Engine) hidden(c docker.Container) bool {
 	if strings.EqualFold(c.Labels["tidepool.hide"], "true") {
 		return true
 	}
+
 	name := c.Name()
 	_, bare := tank.SplitHost(name)
 	for _, pat := range e.cfg.Hide {
@@ -400,7 +432,7 @@ func (e *Engine) refresh(ctx context.Context, dirty map[string]bool) {
 		return
 	}
 	visible := list[:0:0]
-	for _, c := range list {
+	for _, c := range undoComposeRename(list) {
 		if !e.hidden(c) {
 			visible = append(visible, c)
 		}
@@ -484,8 +516,14 @@ func (e *Engine) refresh(ctx context.Context, dirty map[string]bool) {
 				}
 			}
 		}
+		// A creature has lived here at least since Docker created it, even
+		// if Tidepool only met it today.
+		backdated := false
+		if !o.Created.IsZero() && o.Created.Before(r.FirstSeen) {
+			r.FirstSeen, backdated = o.Created, true
+		}
 		mem := tank.MemoryOf(o, nick, species)
-		dirtyRec := !ok || r.Memory != mem || now.Sub(r.LastSeen) > 10*time.Minute
+		dirtyRec := !ok || backdated || r.Memory != mem || now.Sub(r.LastSeen) > 10*time.Minute
 		r.Memory = mem
 		for _, en := range entries {
 			if en.Key != o.Name {
@@ -639,6 +677,9 @@ func (e *Engine) observationsLocked(visibleOnly bool) []tank.Observation {
 			ID: c.ID, Name: c.Name(), Image: c.Image, ImageID: c.ImageID,
 			State: c.State, Status: c.Status, Labels: c.Labels,
 			Health: tank.HealthFromStatus(c.Status),
+		}
+		if c.Created > 0 {
+			o.Created = time.Unix(c.Created, 0)
 		}
 		if code, ok := tank.ExitCodeFromStatus(c.Status); ok {
 			o.ExitCode = code

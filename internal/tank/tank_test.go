@@ -158,6 +158,9 @@ func TestConditionOf(t *testing.T) {
 		{Observation{State: "exited", ExitCode: 1}, CondGhost},
 		{Observation{State: "exited", ExitCode: 0, OOMKilled: true}, CondGhost},
 		{Observation{State: "dead"}, CondGhost},
+		{Observation{State: "created", Created: time.Now()}, CondHatching},
+		{Observation{State: "created", Created: time.Now().Add(-time.Hour)}, CondSleeping},
+		{Observation{State: "created"}, CondHatching},
 	}
 	for _, c := range cases {
 		if got := ConditionOf(c.o); got != c.want {
