@@ -442,8 +442,21 @@ func lead(ed Edition, loc *time.Location, deaths, molts, diagnosed, cured []tank
 	if n := len(ed.Overnight); n > 0 {
 		parts = append(parts, fmt.Sprintf("%s happened before 8 am.", capFirst(plural(n, "thing"))))
 	}
-	if len(deaths) > 0 {
-		parts = append(parts, fmt.Sprintf("%s went belly-up at %s.", deaths[0].Nickname, deaths[0].Time.In(loc).Format("15:04")))
+	// Every creature that went belly-up, each with when it first did.
+	var fell []string
+	seen := map[string]bool{}
+	for _, d := range deaths {
+		if !seen[d.Key] {
+			seen[d.Key] = true
+			verb := ""
+			if len(fell) == 0 {
+				verb = " went belly-up"
+			}
+			fell = append(fell, fmt.Sprintf("%s%s at %s", d.Nickname, verb, d.Time.In(loc).Format("15:04")))
+		}
+	}
+	if len(fell) > 0 {
+		parts = append(parts, andList(fell)+".") // "A went belly-up at 09:00 and B at 10:00."
 	}
 	if len(molts) > 0 {
 		parts = append(parts, fmt.Sprintf("%s changed into new scales.", andList(names(molts))))

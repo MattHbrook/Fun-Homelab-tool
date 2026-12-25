@@ -95,7 +95,7 @@ func TestBusyDay(t *testing.T) {
 	if ed.Clarity.Min != 70 || ed.Clarity.Max != 90 || ed.Clarity.Avg != 80 {
 		t.Errorf("clarity: %+v", ed.Clarity)
 	}
-	if !strings.Contains(ed.Lead, "went belly-up at 03:10") || !strings.Contains(ed.Lead, "Crabby changed into new scales") {
+	if !strings.Contains(ed.Lead, "Sir Plex went belly-up at 03:10") || !strings.Contains(ed.Lead, "Crabby changed into new scales") {
 		t.Errorf("lead: %q", ed.Lead)
 	}
 	if ed.Featured == nil || len(ed.Featured.Traits) != 1 || !strings.Contains(ed.Featured.Blurb, "night owl") {
@@ -155,5 +155,13 @@ func TestClock(t *testing.T) {
 	}
 	if got := NextAt(at(8, 0), 8, 0); !got.Equal(at(32, 0)) {
 		t.Errorf("next after: %v", got)
+	}
+}
+
+func TestLeadNamesEveryDeath(t *testing.T) {
+	es := []tank.Entry{entry(at(9, 0), "a", tank.KindDied, tank.SevBad), entry(at(9, 5), "a", tank.KindDied, tank.SevBad), entry(at(10, 0), "b", tank.KindOverate, tank.SevBad)}
+	ed := Write(Input{Day: day, Now: at(30, 0), Journal: es})
+	if !strings.Contains(ed.Lead, "A went belly-up at 09:00 and B at 10:00.") {
+		t.Errorf("lead: %q", ed.Lead)
 	}
 }
