@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/MattHbrook/Tidepool/internal/docker"
@@ -129,7 +130,8 @@ type Engine struct {
 	music      *ha.Track
 	decor      []ha.Decor
 
-	refreshMu sync.Mutex // serialises refresh passes
+	refreshMu sync.Mutex  // serialises refresh passes
+	infoBusy  atomic.Bool // an info refresh is in flight
 
 	subMu sync.Mutex
 	subs  map[chan Update]struct{}
@@ -257,7 +259,9 @@ func (e *Engine) Run(ctx context.Context) error {
 			e.sampleStats(ctx)
 		case <-infoT.C:
 			// Off the main loop: a slow host must not hold up polling.
-			go e.refreshInfo(ctx)
+			if e.infoBusy.CompareAndSwap(false, true) {
+				go func() { defer e.infoBusy.Store(false); e.refreshInfo(ctx) }()
+			}
 		case <-prune.C:
 			e.prune(ctx)
 		case id := <-e.kick:
@@ -388,7 +392,9 @@ func (e *Engine) refresh(ctx context.Context, dirty map[string]bool) {
 		ls := listState{c.State, tank.HealthFromStatus(c.Status)}
 		_, have := e.inspects[c.ID]
 		// An uptime that went backwards means Docker restarted it between
-		// two polls; catch that even when the event stream missed it.
+		// two polls; catch that even when the event stream missed it. Best
+		// effort: Docker's text is coarse ("Up 2 hours"), so a restart that
+		// gets back to the same wording by the next poll still slips through.
 		up, upOK := tank.UptimeFromStatus(c.Status)
 		prevUp, hadUp := e.lastUp[c.ID]
 		restarted := upOK && hadUp && up < prevUp

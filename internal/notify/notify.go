@@ -96,7 +96,7 @@ func (n *Notifier) Handle(e tank.Entry) {
 func (n *Notifier) Build(ctx context.Context, e tank.Entry) (*http.Request, error) {
 	link := ""
 	if n.BaseURL != "" {
-		link = n.BaseURL + "/#fish=" + url.QueryEscape(e.Key)
+		link = n.BaseURL + "/#fish=" + url.PathEscape(e.Key)
 	}
 	switch n.Format {
 	case "ntfy":
@@ -106,6 +106,7 @@ func (n *Notifier) Build(ctx context.Context, e tank.Entry) (*http.Request, erro
 			return nil, err
 		}
 		// Header values must be ASCII; ntfy decodes RFC 2047 encoded words.
+		// The fish emoji comes from the tropical_fish tag instead.
 		req.Header.Set("Title", mime.QEncoding.Encode("utf-8", e.Title))
 		req.Header.Set("Tags", tagFor(e.Severity))
 		if e.Severity == tank.SevBad {
