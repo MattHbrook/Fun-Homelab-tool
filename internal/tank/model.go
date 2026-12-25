@@ -83,6 +83,7 @@ type Observation struct {
 	OOMKilled bool
 	StartedAt time.Time
 	Created   time.Time // when Docker created this container instance
+	Seen      time.Time // when this was observed; zero means now
 	Restarts  int       // docker's RestartCount for this container instance
 
 	MemCap        uint64
@@ -152,7 +153,11 @@ func ConditionOf(o Observation) string {
 		// Just created: about to start. Created long ago and never started
 		// (a spare, or a compose service you only run by hand): asleep, not
 		// an egg that never hatches.
-		if !o.Created.IsZero() && time.Since(o.Created) > NeverStartedAfter {
+		now := o.Seen
+		if now.IsZero() {
+			now = time.Now()
+		}
+		if !o.Created.IsZero() && now.Sub(o.Created) > NeverStartedAfter {
 			return CondSleeping
 		}
 		return CondHatching

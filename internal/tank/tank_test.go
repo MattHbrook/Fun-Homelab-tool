@@ -160,6 +160,9 @@ func TestConditionOf(t *testing.T) {
 		{Observation{State: "dead"}, CondGhost},
 		{Observation{State: "created", Created: time.Now()}, CondHatching},
 		{Observation{State: "created", Created: time.Now().Add(-time.Hour)}, CondSleeping},
+		// Judged against when it was seen, not the wall clock.
+		{Observation{State: "created", Created: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Seen: time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC)}, CondHatching},
+		{Observation{State: "created", Created: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Seen: time.Date(2026, 1, 1, 0, 11, 0, 0, time.UTC)}, CondSleeping},
 		{Observation{State: "created"}, CondHatching},
 	}
 	for _, c := range cases {

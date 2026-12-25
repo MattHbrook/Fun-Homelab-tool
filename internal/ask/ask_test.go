@@ -193,3 +193,19 @@ func TestRealTankQuestions(t *testing.T) {
 		}
 	}
 }
+
+// A project named like one of its containers asks about that container.
+func TestProjectNamedLikeItsContainer(t *testing.T) {
+	w := World{Now: now, Loc: loc, Fish: []tank.Fish{
+		{Key: "jellyfin", Name: "jellyfin", Nickname: "Jellyfin the Glowing", Project: "jellyfin", State: "running", Condition: "thriving"},
+		{Key: "jellyfin-vue", Name: "jellyfin-vue", Nickname: "Jellyfin Vue", Project: "jellyfin", State: "running", Condition: "thriving"},
+	}}
+	a := Ask("how is jellyfin?", w)
+	if a.Intent != IntentStatus || !strings.Contains(a.Text, "Jellyfin the Glowing is thriving") || len(a.Fish) != 1 {
+		t.Fatalf("[%s] %s %v", a.Intent, a.Text, a.Fish)
+	}
+	// "host" is not the NAS: it falls through to the usual suggestions.
+	if a := Ask("which host is jellyfin on", w); a.Intent == IntentClinic && strings.Contains(a.Text, "creatures are running") {
+		t.Fatalf("host question gave the overview: %s", a.Text)
+	}
+}

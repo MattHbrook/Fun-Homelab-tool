@@ -683,7 +683,15 @@ func (s *Store) PutDays(ctx context.Context, days []Day) error {
 // Watched returns, by day (DayFormat) from sinceDay on, how many minutes
 // Tidepool was watching the tank.
 func (s *Store) Watched(ctx context.Context, sinceDay string) (map[string]int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT day, minutes FROM watched WHERE day>=?`, sinceDay)
+	// Days rolled up before the watched table existed have no row; the
+	// longest any creature was up that day is a fair floor for how long
+	// Tidepool was watching (it saw them up for that long).
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT day, minutes FROM watched WHERE day>=?1
+		UNION ALL
+		SELECT day, MAX(up_min) FROM daily
+		WHERE day>=?1 AND day NOT IN (SELECT day FROM watched)
+		GROUP BY day`, sinceDay)
 	if err != nil {
 		return nil, err
 	}

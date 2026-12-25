@@ -389,7 +389,7 @@ func (q *query) answer() Answer {
 	case q.hasStem("happen", "going on", "event", "news", "miss", "summary", "recap", "what is up", "anything") || q.per.set:
 		return q.events()
 	}
-	if q.has("nas", "server", "homelab", "home lab", "everything", "overall", "reef", "box", "host", "everyone") || strings.Trim(q.text, " ") == "how is the tank" {
+	if q.has("nas", "server", "homelab", "home lab", "everything", "overall", "reef", "everyone") || strings.Trim(q.text, " ") == "how is the tank" {
 		return q.overview()
 	}
 	return Answer{Intent: IntentUnknown, Text: "I didn't catch that. I know about restarts, memory, CPU, the clinic, updates, newcomers and what happened when. Try one of these:", Suggest: Examples}

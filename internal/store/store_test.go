@@ -368,4 +368,15 @@ func TestRollupRecordsWatchedMinutes(t *testing.T) {
 	if err != nil || w["2026-03-02"] != 60 {
 		t.Fatalf("watched = %v, %v", w, err)
 	}
+
+	// A day rolled up before the watched table existed falls back to the
+	// longest any creature was up.
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO daily VALUES
+		('a','2026-02-20',1,1,1,1,1,1,300,0), ('b','2026-02-20',1,1,1,1,1,1,420,0)`); err != nil {
+		t.Fatal(err)
+	}
+	w, err = s.Watched(ctx, "2026-02-01")
+	if err != nil || w["2026-02-20"] != 420 || w["2026-03-02"] != 60 {
+		t.Fatalf("watched with old days = %v, %v", w, err)
+	}
 }

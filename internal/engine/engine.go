@@ -669,6 +669,7 @@ func (e *Engine) namerLocked() tank.Namer {
 // sees everything so a stop is narrated as a stop, not a disappearance.
 func (e *Engine) observationsLocked(visibleOnly bool) []tank.Observation {
 	obs := make([]tank.Observation, 0, len(e.containers))
+	now := e.now()
 	for _, c := range e.containers {
 		if visibleOnly && !e.cfg.ShowStopped && c.State != "running" && c.State != "restarting" && c.State != "paused" {
 			continue
@@ -676,7 +677,7 @@ func (e *Engine) observationsLocked(visibleOnly bool) []tank.Observation {
 		o := tank.Observation{
 			ID: c.ID, Name: c.Name(), Image: c.Image, ImageID: c.ImageID,
 			State: c.State, Status: c.Status, Labels: c.Labels,
-			Health: tank.HealthFromStatus(c.Status),
+			Health: tank.HealthFromStatus(c.Status), Seen: now,
 		}
 		if c.Created > 0 {
 			o.Created = time.Unix(c.Created, 0)
