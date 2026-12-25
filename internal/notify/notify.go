@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"mime"
@@ -57,9 +58,32 @@ func New(url, format string, kinds []string, cooldown time.Duration, baseURL str
 	}
 	return &Notifier{
 		URL: url, Format: format, Kinds: k, Cooldown: cooldown, BaseURL: baseURL,
-		Client: &http.Client{Timeout: 10 * time.Second}, Log: log,
+		Client: NewClient(), Log: log,
 		last: map[string]time.Time{}, now: time.Now,
 	}
+}
+
+// NewClient is the webhook HTTP client. It doesn't follow redirects: a
+// webhook has no reason to send Tidepool elsewhere, and following one would
+// let the receiving end point Tidepool at hosts on its private network.
+func NewClient() *http.Client {
+	return &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// Redact shortens a webhook URL to its scheme and host. The path of a
+// webhook (a Home Assistant webhook id, a Slack or Discord token, an ntfy
+// topic) is the secret, so it never goes in a log line.
+func Redact(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "the webhook"
+	}
+	return u.Scheme + "://" + u.Host + "/…"
 }
 
 // ShouldSend applies the kind filter and per-creature cooldown.
@@ -190,11 +214,19 @@ func (n *Notifier) Send(ctx context.Context, e tank.Entry) error {
 func (n *Notifier) do(req *http.Request) error {
 	resp, err := n.Client.Do(req)
 	if err != nil {
-		return err
+		// *url.Error repeats the whole URL; keep only what went wrong.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return fmt.Errorf("posting to %s: %w", Redact(n.URL), err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("webhook returned %s", resp.Status)
+	switch {
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		return fmt.Errorf("%s redirected (%s); set TIDEPOOL_NOTIFY_URL to the final address", Redact(n.URL), resp.Status)
+	case resp.StatusCode >= 300:
+		return fmt.Errorf("%s returned %s", Redact(n.URL), resp.Status)
 	}
 	return nil
 }

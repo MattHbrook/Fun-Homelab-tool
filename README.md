@@ -279,7 +279,8 @@ Compose passes them to the container.
 | `TIDEPOOL_STATS_CONCURRENCY` | `6` | Parallel stats requests. |
 | `TIDEPOOL_HISTORY_RETENTION` | `7d` | Per-minute CPU/memory history to keep. Accepts `d`, `h`, `m`. |
 | `TIDEPOOL_JOURNAL_RETENTION` | `90d` | Journal entries to keep. |
-| `TIDEPOOL_AUTH_USER` / `TIDEPOOL_AUTH_PASSWORD` | *(off)* | HTTP basic auth for the UI and API (not `/healthz`). Set both. |
+| `TIDEPOOL_AUTH_USER` / `TIDEPOOL_AUTH_PASSWORD` | *(off)* | HTTP basic auth for the UI and API (not `/healthz`, which then only says `ok`). Set both. Wrong passwords are slowed down and logged. |
+| `TIDEPOOL_ALLOWED_HOSTS` | *(none)* | Without basic auth, Tidepool only answers to IP addresses, `localhost`, single-word names (`nas`) and home-network names (`.local`, `.lan`, `.home`, `.internal`, `.home.arpa`), plus the host in `TIDEPOOL_BASE_URL`. This stops other websites reaching it through DNS rebinding. If you open it by another name (say `tidepool.example.com` through a reverse proxy), list it here, comma separated; `*` turns the check off. |
 | `TIDEPOOL_HOSTS` | *(none)* | Extra Docker hosts, `name=tcp://ip:2375` comma separated. Each gets its own zone. See [More than one Docker host](#more-than-one-docker-host). |
 | `TIDEPOOL_HA_URL` | *(off)* | Home Assistant base URL, e.g. `http://homeassistant.local:8123`. Turns on the music-reactive tank. |
 | `TIDEPOOL_HA_TOKEN` | *(none)* | Long-lived access token. Required with `TIDEPOOL_HA_URL`. Secret: keep it in `.env`. |
@@ -614,8 +615,19 @@ tablet does less work than it did on v2.1.0.
   turns the doctor off.
 - Optional basic auth. If you publish Tidepool through Cloudflare, put it behind
   Cloudflare Access or set `TIDEPOOL_AUTH_*`: container names and images are
-  mildly sensitive.
-- Strict Content-Security-Policy, no external assets, no telemetry.
+  mildly sensitive. Wrong passwords wait before they're refused, and only a
+  few can wait at once, so guessing is limited to a few tries a second.
+- Without basic auth, the UI refuses host names that aren't yours (see
+  `TIDEPOOL_ALLOWED_HOSTS`), so a web page you visit can't read your tank
+  through DNS rebinding.
+- Webhook URLs are secrets: they're never logged (errors name only the host),
+  and Tidepool doesn't follow a webhook's redirects.
+- Labels are untrusted input. Nicknames from `tidepool.nickname` are cut to 40
+  characters with control and right-to-left override characters removed, and
+  everything from Docker is drawn as text, never as HTML.
+- Strict Content-Security-Policy, no external assets, no telemetry. Connections
+  are capped and idle ones closed, so a flood of them can't push Tidepool into
+  its memory limit. The full audit is in [docs/SECURITY-AUDIT.md](docs/SECURITY-AUDIT.md).
 
 ## Development
 

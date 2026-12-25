@@ -4,6 +4,8 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Conditions a creature can be in. The UI draws each one differently.
@@ -154,14 +156,41 @@ func ConditionOf(o Observation) string {
 	return CondSleeping
 }
 
+// MaxNickname is the longest nickname, in characters, whether set from the
+// UI or a tidepool.nickname label.
+const MaxNickname = 40
+
+// CleanLabel makes text from a container label safe to show and to send:
+// control characters (newlines included) and bidirectional overrides, which
+// can make a name display as something else, are dropped, runs of spaces
+// collapse, and it's cut to max characters. Labels are written by whoever
+// made the container, so they're untrusted input.
+func CleanLabel(s string, max int) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t' || r == '\n' || r == '\r':
+			return ' '
+		case unicode.IsControl(r), r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069,
+			r == 0x200E, r == 0x200F, r == 0x061C, r == 0xFEFF:
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) > max {
+		s = strings.TrimSpace(string([]rune(s)[:max]))
+	}
+	return s
+}
+
 // Derive builds the renderable Fish from an observation plus remembered facts.
 func Derive(o Observation, nickname string, firstSeen time.Time, restarts, molts int) Fish {
-	project := o.Labels["com.docker.compose.project"]
-	service := o.Labels["com.docker.compose.service"]
+	project := CleanLabel(o.Labels["com.docker.compose.project"], 64)
+	service := CleanLabel(o.Labels["com.docker.compose.service"], 64)
 	host, bare := SplitHost(o.Name)
 	species := ClassifySpecies(bare, o.Image, o.Labels)
 	if nickname == "" {
-		nickname = strings.TrimSpace(o.Labels["tidepool.nickname"])
+		nickname = CleanLabel(o.Labels["tidepool.nickname"], MaxNickname)
 	}
 	if nickname == "" {
 		nickname = Nickname(bare)
