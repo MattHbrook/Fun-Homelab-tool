@@ -287,6 +287,13 @@ func TestRollupAcrossDST(t *testing.T) {
 	if len(got["a"]) != 1 || got["a"][0].UpMin != 23*60 || got["a"][0].Day != "2026-03-08" {
 		t.Errorf("dst day: %+v", got["a"])
 	}
+	// Daytime is 09:00–18:00 on the wall clock, even on a short day.
+	s.AddSamples(ctx, time.Date(2026, 3, 8, 8, 30, 0, 0, loc), map[string]Sample{"a": {CPU: 500, Mem: 1}})
+	s.RollupDay(ctx, start, time.Minute)
+	got, _ = s.Days(ctx, "a", "2026-03-01")
+	if got["a"][0].CPUDay != 1 {
+		t.Errorf("08:30 counted as daytime: %v", got["a"][0].CPUDay)
+	}
 }
 
 func TestPruneDailyAndMarkers(t *testing.T) {

@@ -551,7 +551,9 @@ func (s *Store) RollupDay(ctx context.Context, day time.Time, sampleEvery time.D
 	loc := day.Location()
 	start := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, loc)
 	end := start.AddDate(0, 0, 1)
-	at := func(h int) int64 { return unix(start.Add(time.Duration(h) * time.Hour)) }
+	// Wall-clock hours, so the night and daytime windows stay put on the
+	// 23- and 25-hour days when clocks change.
+	at := func(h int) int64 { return unix(time.Date(start.Year(), start.Month(), start.Day(), h, 0, 0, 0, loc)) }
 	perSample := max(1, int(sampleEvery/time.Minute))
 
 	rows := map[string]*Day{}
