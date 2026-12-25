@@ -29,7 +29,9 @@ func (e *Engine) runBio(ctx context.Context) {
 	if keep <= 0 {
 		keep = 7 * 24 * time.Hour
 	}
-	e.rollup(ctx, min(7, max(0, int(keep/(24*time.Hour))-1)))
+	// Only roll up days whose samples are all still kept.
+	complete := max(0, int(keep/(24*time.Hour))-1)
+	e.rollup(ctx, min(7, complete))
 	e.Birthdays(ctx)
 	t := time.NewTicker(BioEvery)
 	defer t.Stop()
@@ -38,7 +40,7 @@ func (e *Engine) runBio(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			e.rollup(ctx, 1)
+			e.rollup(ctx, min(1, complete)) // yesterday's last hours, if still kept
 			e.Birthdays(ctx)
 		}
 	}
