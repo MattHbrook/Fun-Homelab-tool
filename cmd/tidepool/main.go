@@ -166,6 +166,9 @@ func run() error {
 		if err != nil {
 			return err
 		}
+		// Music and decor poll on the same interval: let them share one
+		// download of the state dump per poll.
+		hc.ShareStates(max(cfg.HAPoll-250*time.Millisecond, 750*time.Millisecond))
 		players := "all"
 		if len(cfg.HAPlayers) > 0 {
 			players = strings.Join(cfg.HAPlayers, ",")

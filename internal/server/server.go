@@ -3,7 +3,9 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -47,15 +50,51 @@ type Server struct {
 	Settings map[string]any // non-secret settings shown in the UI
 	Logs     bool           // serve /api/fish/{key}/logs (TIDEPOOL_LOGS)
 
-	logSlots chan struct{} // caps concurrent log streams
+	logSlots    chan struct{} // caps concurrent log streams
+	streamSlots chan struct{} // caps concurrent tank streams
+	etags       map[string]string
+
+	snapMu   sync.Mutex
+	snapPtr  *engine.Snapshot // last snapshot marshalled for SSE
+	snapJSON []byte
 }
 
 // MaxLogStreams caps how many log tails can be open at once.
 const MaxLogStreams = 8
 
+// MaxStreams caps how many live tank streams (browser tabs) can be open at once.
+const MaxStreams = 64
+
+// snapshotJSON marshals a snapshot once, however many browsers are watching:
+// every subscriber receives the same pointer for the same update.
+func (s *Server) snapshotJSON(snap *engine.Snapshot) ([]byte, error) {
+	s.snapMu.Lock()
+	defer s.snapMu.Unlock()
+	if snap == s.snapPtr && s.snapJSON != nil {
+		return s.snapJSON, nil
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return nil, err
+	}
+	s.snapPtr, s.snapJSON = snap, b
+	return b, nil
+}
+
+// fail logs an internal error and answers with a generic message, so file
+// paths and SQL never reach the browser.
+func (s *Server) fail(w http.ResponseWriter, what string, err error) {
+	if s.Log != nil {
+		s.Log.Error(what, "err", err)
+	}
+	writeErr(w, http.StatusInternalServerError, what+" failed; see the Tidepool logs")
+}
+
 // Handler builds the HTTP handler.
 func (s *Server) Handler() http.Handler {
 	s.logSlots = make(chan struct{}, MaxLogStreams)
+	s.streamSlots = make(chan struct{}, MaxStreams)
+	s.etags = etagsOf(s.Static)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /api/tank", s.tank)
@@ -105,7 +144,10 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	if err := s.Store.Ping(ctx); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "database: " + err.Error()})
+		if s.Log != nil {
+			s.Log.Warn("healthcheck: database", "err", err)
+		}
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "database unavailable"})
 		return
 	}
 	snap := s.Tank.Snapshot()
@@ -136,19 +178,33 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	h.Set("Connection", "keep-alive")
 	h.Set("X-Accel-Buffering", "no") // let reverse proxies stream
 
+	select {
+	case s.streamSlots <- struct{}{}:
+		defer func() { <-s.streamSlots }()
+	default:
+		writeErr(w, http.StatusServiceUnavailable, "too many open tank streams")
+		return
+	}
+
 	updates, cancel := s.Tank.Subscribe()
 	defer cancel()
 
-	send := func(event string, v any) bool {
-		b, err := json.Marshal(v)
-		if err != nil {
+	sendRaw := func(event string, b []byte) bool {
+		if _, err := w.Write([]byte("event: " + event + "\ndata: ")); err != nil {
 			return false
 		}
-		if _, err := w.Write([]byte("event: " + event + "\ndata: " + string(b) + "\n\n")); err != nil {
+		if _, err := w.Write(b); err != nil {
+			return false
+		}
+		if _, err := w.Write([]byte("\n\n")); err != nil {
 			return false
 		}
 		flusher.Flush()
 		return true
+	}
+	send := func(event string, v any) bool {
+		b, err := json.Marshal(v)
+		return err == nil && sendRaw(event, b)
 	}
 	_, _ = w.Write([]byte("retry: 3000\n\n"))
 	if !send("tank", s.Tank.Snapshot()) {
@@ -172,8 +228,11 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 			if len(u.Entries) > 0 && !send("journal", u.Entries) {
 				return
 			}
-			if u.Snapshot != nil && !send("tank", u.Snapshot) {
-				return
+			if u.Snapshot != nil {
+				b, err := s.snapshotJSON(u.Snapshot)
+				if err != nil || !sendRaw("tank", b) {
+					return
+				}
 			}
 		}
 	}
@@ -200,7 +259,7 @@ func (s *Server) journal(w http.ResponseWriter, r *http.Request) {
 	}
 	entries, err := s.Store.Journal(r.Context(), jq)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		s.fail(w, "reading the journal", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, entries)
@@ -248,12 +307,12 @@ func (s *Server) fish(w http.ResponseWriter, r *http.Request) {
 	}
 	samples, err := s.Store.Samples(r.Context(), key, time.Now().Add(-time.Duration(hours)*time.Hour))
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		s.fail(w, "reading history", err)
 		return
 	}
 	entries, err := s.Store.Journal(r.Context(), store.JournalQuery{Key: key, Limit: 30})
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		s.fail(w, "reading the journal", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -373,7 +432,7 @@ func (s *Server) nickname(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusNotFound, "no such creature")
 			return
 		}
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		s.fail(w, "renaming", err)
 		return
 	}
 	f, _ := s.Tank.Fish(key)
@@ -438,14 +497,41 @@ func (s *Server) ha(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, sum)
 }
 
+// etagsOf hashes every embedded file once at startup.
+func etagsOf(fsys fs.FS) map[string]string {
+	out := map[string]string{}
+	if fsys == nil {
+		return out
+	}
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		b, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return nil
+		}
+		sum := sha256.Sum256(b)
+		out["/"+p] = `"` + hex.EncodeToString(sum[:8]) + `"`
+		return nil
+	})
+	return out
+}
+
+// static serves the embedded UI. Every file is revalidated (no-cache + ETag),
+// so after an upgrade a browser never mixes old and new modules, while an
+// unchanged file still costs only a 304.
 func (s *Server) static() http.Handler {
 	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 	files := http.FileServerFS(s.Static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" || r.URL.Path == "/index.html" || strings.HasSuffix(r.URL.Path, ".webmanifest") {
-			w.Header().Set("Cache-Control", "no-cache")
-		} else {
-			w.Header().Set("Cache-Control", "public, max-age=3600")
+		w.Header().Set("Cache-Control", "no-cache")
+		p := r.URL.Path
+		if p == "/" {
+			p = "/index.html"
+		}
+		if tag, ok := s.etags[p]; ok {
+			w.Header().Set("ETag", tag)
 		}
 		files.ServeHTTP(w, r)
 	})

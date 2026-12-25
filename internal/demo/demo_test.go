@@ -28,9 +28,12 @@ func TestDemoBehavesLikeADaemon(t *testing.T) {
 	}
 	// Two stats samples give a sensible CPU%.
 	id := list[0].ID
+	t0 := time.Now()
+	s.clock = func() time.Time { return t0 }
 	a, _ := s.Stats(ctx, id)
-	time.Sleep(20 * time.Millisecond)
+	s.clock = func() time.Time { return t0.Add(10 * time.Second) }
 	b, err := s.Stats(ctx, id)
+	s.clock = time.Now
 	if err != nil {
 		t.Fatal(err)
 	}

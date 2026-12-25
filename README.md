@@ -83,6 +83,10 @@ the sand). The water turned murky because the tank's mood dropped.
   for fun. Nothing happens to your containers.)
 - **Kiosk mode** for a wall tablet: `http://nas:8765/?kiosk` hides the buttons,
   shows a clock, and fades the chrome after a few seconds.
+- **Gentle on tablets**: kiosk mode and touch devices draw 30 frames a second
+  (desktops 60), and the canvas resolution is capped. On a weak or
+  battery-powered screen add `?eco` (20 fps, 1x resolution, no light rays or
+  night glow), or tune it yourself with `?fps=24` and `?dpr=1`.
 - **Log tail** (off by default, `TIDEPOOL_LOGS=true`): a Logs section on each
   card that streams the container's recent and new output while it's expanded,
   stderr in red, escape codes stripped.

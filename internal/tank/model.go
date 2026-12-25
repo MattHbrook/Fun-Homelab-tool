@@ -226,3 +226,43 @@ func SplitHost(key string) (host, name string) {
 	}
 	return "", key
 }
+
+// UptimeFromStatus reads the approximate uptime from the list API's Status
+// text ("Up 2 hours (healthy)", "Up About a minute", "Up Less than a second").
+// Docker's human durations only ever grow while a container keeps running, so
+// a smaller value than last time means it restarted in between.
+func UptimeFromStatus(status string) (time.Duration, bool) {
+	s, ok := strings.CutPrefix(status, "Up ")
+	if !ok {
+		return 0, false
+	}
+	if i := strings.IndexByte(s, '('); i >= 0 {
+		s = s[:i]
+	}
+	s = strings.ToLower(strings.TrimSpace(s))
+	switch {
+	case strings.HasPrefix(s, "less than a second"):
+		return 0, true
+	case strings.HasPrefix(s, "about a minute"):
+		return time.Minute, true
+	case strings.HasPrefix(s, "about an hour"):
+		return time.Hour, true
+	}
+	f := strings.Fields(s)
+	if len(f) < 2 {
+		return 0, false
+	}
+	n, ok := parseInt(f[0])
+	if !ok {
+		return 0, false
+	}
+	unit := map[string]time.Duration{
+		"second": time.Second, "minute": time.Minute, "hour": time.Hour,
+		"day": 24 * time.Hour, "week": 7 * 24 * time.Hour,
+		"month": 30 * 24 * time.Hour, "year": 365 * 24 * time.Hour,
+	}[strings.TrimSuffix(f[1], "s")]
+	if unit == 0 {
+		return 0, false
+	}
+	return time.Duration(n) * unit, true
+}

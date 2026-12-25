@@ -179,3 +179,37 @@ func TestMultiBacksOffDownHosts(t *testing.T) {
 		t.Fatalf("after back-off: %+v %+v", list, m.HostStates())
 	}
 }
+
+func TestMultiDownHostFailsFast(t *testing.T) {
+	nas := &stub{name: "nas", list: []Container{{ID: "a1", Names: []string{"/plex"}}}}
+	mac := &stub{name: "macbook", list: []Container{{ID: "b2", Names: []string{"/web"}}}}
+	m := NewMulti(nas, []Named{{Name: "mac", Src: mac}})
+	ctx := context.Background()
+	if _, err := m.List(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mac.setErr(errors.New("no route to host"))
+	list, err := m.List(ctx)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("cached list should survive: %v %+v", err, list)
+	}
+	mac.statsID = ""
+	if _, err := m.Stats(ctx, "mac:b2"); err == nil {
+		t.Error("stats for a down host should fail")
+	}
+	if _, err := m.Inspect(ctx, "mac:b2"); err == nil {
+		t.Error("inspect for a down host should fail")
+	}
+	if mac.statsID != "" {
+		t.Error("a down host should not be asked for stats")
+	}
+	// Once the backoff is over and the host answers again, routing resumes.
+	m.now = func() time.Time { return time.Now().Add(ExtraHostRetry + time.Second) }
+	mac.setErr(nil)
+	if _, err := m.List(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Stats(ctx, "mac:b2"); err != nil || mac.statsID != "b2" {
+		t.Errorf("stats after recovery: %v %q", err, mac.statsID)
+	}
+}

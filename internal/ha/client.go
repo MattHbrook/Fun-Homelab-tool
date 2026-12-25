@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -62,6 +63,22 @@ type Client struct {
 	base  string
 	token string
 	http  *http.Client
+
+	// A short-lived shared copy of /api/states, so the music and decor
+	// watchers don't each download the whole state dump every poll.
+	mu       sync.Mutex
+	shareFor time.Duration
+	cached   []State
+	cachedAt time.Time
+	now      func() time.Time
+}
+
+// ShareStates lets callers within d of each other reuse one /api/states
+// download. Zero turns sharing off.
+func (c *Client) ShareStates(d time.Duration) {
+	c.mu.Lock()
+	c.shareFor = d
+	c.mu.Unlock()
 }
 
 // New makes a client for a base URL like http://homeassistant.local:8123.
@@ -70,7 +87,7 @@ func New(base, token string) (*Client, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("home assistant url %q: want http(s)://host:port", base)
 	}
-	return &Client{base: u.String(), token: token, http: &http.Client{Timeout: 10 * time.Second}}, nil
+	return &Client{base: u.String(), token: token, http: &http.Client{Timeout: 10 * time.Second}, now: time.Now}, nil
 }
 
 func (c *Client) get(ctx context.Context, path string, out any) error {
@@ -100,9 +117,21 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 
 // States returns every entity's state.
 func (c *Client) States(ctx context.Context) ([]State, error) {
+	c.mu.Lock()
+	if c.shareFor > 0 && c.cached != nil && c.now().Sub(c.cachedAt) < c.shareFor {
+		out := c.cached
+		c.mu.Unlock()
+		return out, nil
+	}
+	c.mu.Unlock()
 	var out []State
-	err := c.get(ctx, "/api/states", &out)
-	return out, err
+	if err := c.get(ctx, "/api/states", &out); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	c.cached, c.cachedAt = out, c.now()
+	c.mu.Unlock()
+	return out, nil
 }
 
 // State returns one entity's state.
@@ -143,7 +172,7 @@ func (c *Client) Fetch(ctx context.Context, patterns []string, match func(State)
 	if err != nil {
 		return nil, err
 	}
-	out := all[:0]
+	var out []State // a new slice: all may be shared with another watcher
 	for _, s := range all {
 		if (len(patterns) == 0 || Matches(patterns, s.EntityID)) && (match == nil || match(s)) {
 			out = append(out, s)

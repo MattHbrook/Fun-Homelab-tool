@@ -315,3 +315,42 @@ func TestMood(t *testing.T) {
 		t.Error("empty tank")
 	}
 }
+
+func TestUptimeFromStatus(t *testing.T) {
+	cases := map[string]time.Duration{
+		"Up 2 hours (healthy)":         2 * time.Hour,
+		"Up Less than a second":        0,
+		"Up About a minute":            time.Minute,
+		"Up About an hour (unhealthy)": time.Hour,
+		"Up 3 days":                    72 * time.Hour,
+		"Up 1 second":                  time.Second,
+		"Up 5 weeks (Paused)":          35 * 24 * time.Hour,
+	}
+	for in, want := range cases {
+		if got, ok := UptimeFromStatus(in); !ok || got != want {
+			t.Errorf("%q: got %v %v, want %v", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"Exited (0) 2 minutes ago", "Created", "", "Up", "Up soon"} {
+		if _, ok := UptimeFromStatus(in); ok {
+			t.Errorf("%q should not parse", in)
+		}
+	}
+}
+
+func TestClassifyWholeWords(t *testing.T) {
+	cases := []struct{ name, image, want string }{
+		{"mattermost", "mattermost/mattermost-team-edition", SpeciesFish},
+		{"matter-server", "ghcr.io/home-assistant-libs/python-matter-server", SpeciesOctopus},
+		{"socket-proxy", "tecnativa/docker-socket-proxy", SpeciesJellyfish},
+		{"cyborg-app", "example/cyborg", SpeciesFish},
+		{"borgmatic", "ghcr.io/borgmatic-collective/borgmatic", SpeciesTurtle},
+		{"backup", "b3vis/borgmatic", SpeciesTurtle},
+		{"zigbee2mqtt", "koenkk/zigbee2mqtt", SpeciesOctopus},
+	}
+	for _, c := range cases {
+		if got := ClassifySpecies(c.name, c.image, nil); got != c.want {
+			t.Errorf("%s (%s) = %s, want %s", c.name, c.image, got, c.want)
+		}
+	}
+}

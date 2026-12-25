@@ -128,7 +128,10 @@ func TestLogsConcurrencyCap(t *testing.T) {
 		}
 		open = append(open, resp)
 	}
-	resp, _ := http.Get(srv.URL + "/api/fish/plex/logs")
+	resp, err := http.Get(srv.URL + "/api/fish/plex/logs")
+	if err != nil {
+		t.Fatal(err)
+	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Errorf("over the cap: %d", resp.StatusCode)
@@ -136,7 +139,10 @@ func TestLogsConcurrencyCap(t *testing.T) {
 	open[0].Body.Close()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		resp, _ := http.Get(srv.URL + "/api/fish/plex/logs")
+		resp, err := http.Get(srv.URL + "/api/fish/plex/logs")
+		if err != nil {
+			t.Fatal(err)
+		}
 		code := resp.StatusCode
 		resp.Body.Close()
 		if code == 200 {

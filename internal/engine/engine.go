@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/MattHbrook/Tidepool/internal/docker"
@@ -117,6 +118,7 @@ type Engine struct {
 	records    map[string]store.FishRecord
 	inspects   map[string]docker.Inspect // by container ID
 	lastList   map[string]listState      // by container ID
+	lastUp     map[string]time.Duration  // approximate uptime from the list, by container ID
 	containers []docker.Container
 	stats      map[string]*statState // by container ID
 	snap       Snapshot
@@ -128,7 +130,8 @@ type Engine struct {
 	music      *ha.Track
 	decor      []ha.Decor
 
-	refreshMu sync.Mutex // serialises refresh passes
+	refreshMu sync.Mutex  // serialises refresh passes
+	infoBusy  atomic.Bool // an info refresh is in flight
 
 	subMu sync.Mutex
 	subs  map[chan Update]struct{}
@@ -157,6 +160,7 @@ func New(src docker.Source, st *store.Store, cfg Config, log *slog.Logger, notif
 		src: src, st: st, cfg: cfg, log: log, notify: notify, now: time.Now,
 		inspects: map[string]docker.Inspect{},
 		lastList: map[string]listState{},
+		lastUp:   map[string]time.Duration{},
 		stats:    map[string]*statState{},
 		subs:     map[chan Update]struct{}{},
 		kick:     make(chan string, 256),
@@ -254,7 +258,10 @@ func (e *Engine) Run(ctx context.Context) error {
 		case <-statsT.C:
 			e.sampleStats(ctx)
 		case <-infoT.C:
-			e.refreshInfo(ctx)
+			// Off the main loop: a slow host must not hold up polling.
+			if e.infoBusy.CompareAndSwap(false, true) {
+				go func() { defer e.infoBusy.Store(false); e.refreshInfo(ctx) }()
+			}
 		case <-prune.C:
 			e.prune(ctx)
 		case id := <-e.kick:
@@ -384,7 +391,14 @@ func (e *Engine) refresh(ctx context.Context, dirty map[string]bool) {
 	for _, c := range visible {
 		ls := listState{c.State, tank.HealthFromStatus(c.Status)}
 		_, have := e.inspects[c.ID]
-		if !have || dirty[c.ID] || e.lastList[c.ID] != ls {
+		// An uptime that went backwards means Docker restarted it between
+		// two polls; catch that even when the event stream missed it. Best
+		// effort: Docker's text is coarse ("Up 2 hours"), so a restart that
+		// gets back to the same wording by the next poll still slips through.
+		up, upOK := tank.UptimeFromStatus(c.Status)
+		prevUp, hadUp := e.lastUp[c.ID]
+		restarted := upOK && hadUp && up < prevUp
+		if !have || dirty[c.ID] || e.lastList[c.ID] != ls || restarted {
 			need = append(need, c.ID)
 		}
 	}
@@ -392,6 +406,7 @@ func (e *Engine) refresh(ctx context.Context, dirty map[string]bool) {
 
 	fresh := e.inspectMany(cctx, need)
 
+	rc := e.loadRecent(e.now())
 	e.mu.Lock()
 	for id, in := range fresh {
 		e.inspects[id] = in
@@ -400,11 +415,17 @@ func (e *Engine) refresh(ctx context.Context, dirty map[string]bool) {
 	for _, c := range visible {
 		alive[c.ID] = true
 		e.lastList[c.ID] = listState{c.State, tank.HealthFromStatus(c.Status)}
+		if up, ok := tank.UptimeFromStatus(c.Status); ok {
+			e.lastUp[c.ID] = up
+		} else {
+			delete(e.lastUp, c.ID)
+		}
 	}
 	for id := range e.inspects {
 		if !alive[id] {
 			delete(e.inspects, id)
 			delete(e.lastList, id)
+			delete(e.lastUp, id)
 			delete(e.stats, id)
 		}
 	}
@@ -467,7 +488,7 @@ func (e *Engine) refresh(ctx context.Context, dirty map[string]bool) {
 			changed = append(changed, r)
 		}
 	}
-	e.rebuildLocked(now)
+	e.rebuildLocked(now, rc)
 	snap := e.snap
 	snap.Fish = append([]tank.Fish(nil), e.snap.Fish...)
 	e.mu.Unlock()
@@ -480,8 +501,9 @@ func (e *Engine) refresh(ctx context.Context, dirty map[string]bool) {
 	}
 	if len(entries) > 0 {
 		// Mood depends on recent journal entries, so rebuild once more.
+		rc = e.loadRecent(now)
 		e.mu.Lock()
-		e.rebuildLocked(now)
+		e.rebuildLocked(now, rc)
 		snap = e.snap
 		snap.Fish = append([]tank.Fish(nil), e.snap.Fish...)
 		e.mu.Unlock()
@@ -611,8 +633,30 @@ func (e *Engine) observationsLocked(visibleOnly bool) []tank.Observation {
 	return obs
 }
 
+// recent holds journal counts from the last hour, which feed the mood.
+// They are read from the database before the engine lock is taken, so a busy
+// database never blocks readers of the snapshot.
+type recent struct {
+	bad, warn     int
+	badBy, warnBy map[string]int // per creature key, only with several hosts
+}
+
+func (e *Engine) loadRecent(now time.Time) recent {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	since := now.Add(-time.Hour)
+	var r recent
+	r.bad, _ = e.st.CountSince(ctx, tank.SevBad, since)
+	r.warn, _ = e.st.CountSince(ctx, tank.SevWarn, since)
+	if _, ok := e.src.(hosted); ok {
+		r.badBy, _ = e.st.CountSinceByKey(ctx, tank.SevBad, since)
+		r.warnBy, _ = e.st.CountSinceByKey(ctx, tank.SevWarn, since)
+	}
+	return r
+}
+
 // rebuildLocked recomputes the snapshot from current state. Caller holds mu.
-func (e *Engine) rebuildLocked(now time.Time) {
+func (e *Engine) rebuildLocked(now time.Time, rc recent) {
 	obs := e.observationsLocked(true)
 	fish := make([]tank.Fish, 0, len(obs))
 	var counts Counts
@@ -639,17 +683,14 @@ func (e *Engine) rebuildLocked(now time.Time) {
 	}
 	sort.Slice(fish, func(i, j int) bool { return fish[i].Key < fish[j].Key })
 	tank.SpreadHues(fish)
-	hourAgo := now.Add(-time.Hour)
-	bad, _ := e.st.CountSince(context.Background(), tank.SevBad, hourAgo)
-	warn, _ := e.st.CountSince(context.Background(), tank.SevWarn, hourAgo)
 	e.snap = Snapshot{
-		TankName: e.cfg.TankName, Host: e.host, Mood: tank.MoodOf(fish, bad, warn),
+		TankName: e.cfg.TankName, Host: e.host, Mood: tank.MoodOf(fish, rc.bad, rc.warn),
 		Counts: counts, Fish: fish, UpdatedAt: now, Connected: e.connected, Error: e.lastErr,
 		Demo: e.cfg.Demo, CPUTotal: float64(int(cpu*10)) / 10, MemTotal: mem,
 		Music: e.music, Decor: e.decor,
 	}
 	if h, ok := e.src.(hosted); ok {
-		e.snap.Zones = e.zonesLocked(h.HostStates(), fish, hourAgo)
+		e.snap.Zones = e.zonesLocked(h.HostStates(), fish, rc)
 	}
 }
 
@@ -694,6 +735,7 @@ func (e *Engine) sampleStats(ctx context.Context) {
 	close(results)
 
 	now := e.now()
+	rc := e.loadRecent(now)
 	e.mu.Lock()
 	for r := range results {
 		at := r.s.Read
@@ -718,7 +760,7 @@ func (e *Engine) sampleStats(ctx context.Context) {
 		}
 		e.stats[r.id] = cur
 	}
-	e.rebuildLocked(now)
+	e.rebuildLocked(now, rc)
 	snap := e.snap
 	snap.Fish = append([]tank.Fish(nil), e.snap.Fish...)
 	doSample := now.Sub(e.lastSample) >= time.Minute
@@ -746,12 +788,14 @@ func (e *Engine) SetNickname(ctx context.Context, key, nickname string) error {
 	if err := e.st.SetNickname(ctx, key, nickname); err != nil {
 		return err
 	}
+	now := e.now()
+	rc := e.loadRecent(now)
 	e.mu.Lock()
 	if r, ok := e.records[key]; ok {
 		r.Nickname = nickname
 		e.records[key] = r
 	}
-	e.rebuildLocked(e.now())
+	e.rebuildLocked(now, rc)
 	snap := e.snap
 	snap.Fish = append([]tank.Fish(nil), e.snap.Fish...)
 	e.mu.Unlock()
@@ -804,9 +848,8 @@ func (e *Engine) SetDecor(d []ha.Decor) {
 }
 
 // zonesLocked splits the tank by Docker host, each with its own mood.
-func (e *Engine) zonesLocked(hosts []docker.HostState, fish []tank.Fish, since time.Time) []Zone {
-	bad, _ := e.st.CountSinceByKey(context.Background(), tank.SevBad, since)
-	warn, _ := e.st.CountSinceByKey(context.Background(), tank.SevWarn, since)
+func (e *Engine) zonesLocked(hosts []docker.HostState, fish []tank.Fish, rc recent) []Zone {
+	bad, warn := rc.badBy, rc.warnBy
 	zones := make([]Zone, 0, len(hosts))
 	for _, h := range hosts {
 		var zf []tank.Fish

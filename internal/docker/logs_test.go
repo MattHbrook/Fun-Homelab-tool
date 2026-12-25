@@ -132,3 +132,38 @@ func TestClientLogsError(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestParseLogStreamHugeFrameHeader(t *testing.T) {
+	// A header claiming a 4 GiB frame followed by a little data must not
+	// allocate the claimed size; it just reads what is there.
+	var buf bytes.Buffer
+	buf.Write([]byte{1, 0, 0, 0, 0xff, 0xff, 0xff, 0xf0})
+	buf.WriteString("hello\n")
+	var got []string
+	if err := ParseLogStream(&buf, func(l LogLine) bool { got = append(got, l.Text); return true }); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) > 1 {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestParseLogStreamOversizedFrameSkipped(t *testing.T) {
+	// A frame bigger than maxLogFrame is cut, the rest skipped, and the
+	// next frame is still read correctly.
+	var buf bytes.Buffer
+	n := maxLogFrame + 1000
+	buf.Write([]byte{1, 0, 0, 0, byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)})
+	buf.Write(bytes.Repeat([]byte("a"), n-1))
+	buf.WriteByte('\n')
+	buf.Write([]byte{2, 0, 0, 0, 0, 0, 0, 3})
+	buf.WriteString("ok\n")
+	var got []LogLine
+	if err := ParseLogStream(&buf, func(l LogLine) bool { got = append(got, l); return true }); err != nil {
+		t.Fatal(err)
+	}
+	last := got[len(got)-1]
+	if last.Text != "ok" || last.Stream != "stderr" {
+		t.Fatalf("frame after the oversized one: %+v (%d lines)", last, len(got))
+	}
+}

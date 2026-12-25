@@ -113,6 +113,7 @@ function badge(f, size) {
 
 // ---------- tank ----------
 const tank = new Tank($('#tank'), {
+  kiosk: state.kiosk,
   onSelect: key => openCard(key),
   onHover: () => {},
   onFeed: () => sound.plop(),
@@ -121,6 +122,7 @@ const tank = new Tank($('#tank'), {
 tank.setLabels(state.labels);
 tank.setTheme(state.theme);
 tank.start();
+if (new URLSearchParams(location.search).has('debug')) window.tidepool = { tank, state };
 
 // ---------- now playing (Home Assistant media players) ----------
 function renderNowPlaying(m) {
@@ -400,7 +402,13 @@ function renderCreatures() {
   }[sort];
   list.sort(by);
   tank.setHighlight(q ? new Set(list.map(f => f.key)) : null);
-  const rows = list.map(f => el('li', { onclick: () => openCard(f.key), tabindex: 0, onkeydown: e => e.key === 'Enter' && openCard(f.key) },
+  // Snapshots arrive every few seconds; only touch the DOM when what the list
+  // shows has changed, and keep keyboard focus on the same creature.
+  const sig = list.map(f => `${f.key}|${f.nickname}|${f.condition}|${f.variant}|${f.hue}|${f.state === 'running' ? pct(f.cpu) + fmtBytes(f.memBytes) : f.status}`).join('\n');
+  if (sig === state.listSig) return;
+  state.listSig = sig;
+  const focused = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.key;
+  const rows = list.map(f => el('li', { 'data-key': f.key, onclick: () => openCard(f.key), tabindex: 0, onkeydown: e => e.key === 'Enter' && openCard(f.key) },
     badge(f),
     el('div', { class: 'who' }, el('b', { text: f.nickname }), el('span', { text: `${f.name} · ${ROLE[f.species]}` })),
     el('div', { class: 'nums' },
@@ -408,6 +416,7 @@ function renderCreatures() {
       f.state === 'running' ? `${pct(f.cpu)} · ${fmtBytes(f.memBytes)}` : f.status.replace(/ ago$/, ''))));
   if (!rows.length) rows.push(el('li', { class: 'empty muted', text: 'No creatures match.' }));
   put($('#creature-list'), ...rows);
+  if (focused) rows.find(r => r.dataset.key === focused)?.focus({ preventScroll: true });
 }
 $('#search').addEventListener('input', renderCreatures);
 $('#sort').addEventListener('change', renderCreatures);
@@ -647,9 +656,13 @@ function startPortrait() {
   c.width = c.height = 96 * dpr;
   const ctx = c.getContext('2d');
   const t0 = performance.now();
+  let lastPortrait = 0;
   const frame = now => {
     const f = state.byKey.get(state.selected);
     if (!f) return;
+    portraitRAF = requestAnimationFrame(frame);
+    if (now - lastPortrait < 1000 / 30 - 4) return; // 30 fps is plenty for a portrait
+    lastPortrait = now;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, 96, 96);
     const t = (now - t0) / 1000;
@@ -662,7 +675,6 @@ function startPortrait() {
       hue: f.hue, pattern: f.pattern, tone: f.tone, cond: f.condition, t, wagSpeed: 4 + f.speed * 5, puff: f.condition === 'busy' ? 1 : 0, moving: f.speed > 0,
     });
     ctx.restore();
-    portraitRAF = requestAnimationFrame(frame);
   };
   portraitRAF = requestAnimationFrame(frame);
 }
