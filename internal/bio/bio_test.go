@@ -131,3 +131,20 @@ func TestLifetime(t *testing.T) {
 		t.Errorf("bio: %+v", b)
 	}
 }
+
+// Seen on the NAS: Plex up for 8 days showed "up 46%" because the day
+// Tidepool was installed (watching for 37 minutes) counted as 24 hours.
+func TestLifetimeCountsOnlyWatchedTime(t *testing.T) {
+	today := now.Format(store.DayFormat)
+	yesterday := now.AddDate(0, 0, -1).Format(store.DayFormat)
+	ds := []store.Day{{Day: yesterday, UpMin: 37}, {Day: today, UpMin: 600}}
+	w := World{Now: now, Loc: time.UTC, Watched: map[string]int{yesterday: 37, today: 600}}
+	if u := Write(tank.Fish{Key: "plex"}, ds, nil, w).Lifetime.Uptime; u != 1 {
+		t.Errorf("up whenever watched, uptime = %v", u)
+	}
+	// Down for half of what was watched.
+	ds[1].UpMin = 300
+	if u := Write(tank.Fish{Key: "plex"}, ds, nil, w).Lifetime.Uptime; math.Abs(u-337.0/637) > 1e-9 {
+		t.Errorf("uptime = %v", u)
+	}
+}

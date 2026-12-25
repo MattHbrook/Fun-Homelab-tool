@@ -545,3 +545,97 @@ func TestEditionAndAsk(t *testing.T) {
 		t.Errorf("ask: %+v %v", a, err)
 	}
 }
+
+// Seen on the NAS: Docker marks a container "dead" while it removes it, and
+// Compose renames the old container "<id>_name" while it recreates a service.
+// Neither is news.
+func TestEngineRemovalAndRecreateAreQuiet(t *testing.T) {
+	ctx := context.Background()
+	f := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}}
+	f.set(ctr("1", "beaver", "running", "Up 2 hours"), ctr("2", "proxy", "running", "Up 2 hours"))
+	e, st := newEngine(t, filepath.Join(t.TempDir(), "t.db"), f, Config{ShowStopped: true})
+	e.refresh(ctx, nil)
+
+	// docker rm -f beaver, caught mid-removal; compose recreates proxy: the
+	// old one renamed, then the new one beside it, then the old one gone.
+	old := func(state, status string) docker.Container {
+		c := ctr("2", "cd67feab5039_proxy", state, status)
+		c.Image, c.ImageID = "proxy:latest", "img-proxy" // same image, new name
+		return c
+	}
+	f.set(ctr("1", "beaver", "dead", "Dead"), old("running", "Up 2 hours"))
+	e.refresh(ctx, nil)
+	f.set(old("exited", "Exited (0) 1 second ago"), ctr("3", "proxy", "running", "Up Less than a second"))
+	e.refresh(ctx, nil)
+	f.set(ctr("3", "proxy", "running", "Up 1 second"))
+	e.refresh(ctx, nil)
+
+	got := strings.Join(journalKinds(t, st), " ")
+	for _, bad := range []string{"died:beaver", "cd67feab5039"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("journal has %q: %s", bad, got)
+		}
+	}
+	for _, bad := range []string{"vanished:proxy", "returned:proxy", "napping:proxy"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("journal has %q: %s", bad, got)
+		}
+	}
+	for _, want := range []string{"vanished:beaver", "reborn:proxy"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("journal lacks %q: %s", want, got)
+		}
+	}
+	if fi, ok := e.Fish("beaver"); ok && fi.Restarts != 0 {
+		t.Errorf("a removal isn't an incident: %d", fi.Restarts)
+	}
+}
+
+func TestUndoComposeRename(t *testing.T) {
+	got := undoComposeRename([]docker.Container{
+		ctr("1", "cd67feab5039_plex", "running", ""),  // alone: keeps its real name
+		ctr("2", "0123456789ab_sonarr", "exited", ""), // the new sonarr is here: dropped
+		ctr("3", "sonarr", "running", ""),
+		ctr("4", "pi:fedcba987654_db", "running", ""), // extra hosts too
+		ctr("5", "my_app", "running", ""),             // an ordinary underscore
+		ctr("6", "deadbeef_short", "running", ""),     // not 12 hex digits
+	})
+	var names []string
+	for _, c := range got {
+		names = append(names, c.Name())
+	}
+	if strings.Join(names, " ") != "plex sonarr pi:db my_app deadbeef_short" {
+		t.Fatalf("names = %v", names)
+	}
+}
+
+func TestEngineFirstSeenIsNoLaterThanCreated(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "t.db")
+	f := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}}
+	created := time.Now().Add(-8 * 24 * time.Hour).Truncate(time.Second)
+	plex := ctr("1", "plex", "running", "Up 8 days")
+	plex.Created = created.Unix()
+	spare := ctr("2", "sonarr-travel", "created", "Created")
+	spare.Created = time.Now().Add(-3 * 24 * time.Hour).Unix()
+	f.set(plex, spare)
+	e, _ := newEngine(t, path, f, Config{ShowStopped: true})
+	e.refresh(ctx, nil)
+	fi, _ := e.Fish("plex")
+	if !fi.FirstSeen.Equal(created) {
+		t.Fatalf("firstSeen = %v, want the container's creation %v", fi.FirstSeen, created)
+	}
+	// It's remembered, so a restart of Tidepool keeps it.
+	e2, _ := newEngine(t, path, f, Config{ShowStopped: true})
+	e2.refresh(ctx, nil)
+	if fi, _ := e2.Fish("plex"); !fi.FirstSeen.Equal(created) {
+		t.Fatalf("after restart firstSeen = %v", fi.FirstSeen)
+	}
+	// Created three days ago and never started: asleep, not hatching.
+	if fi, _ := e2.Fish("sonarr-travel"); fi.Condition != tank.CondSleeping {
+		t.Fatalf("never-started container: %s", fi.Condition)
+	}
+	if c := e2.Snapshot().Counts; c.Sleeping != 1 {
+		t.Fatalf("it should count as napping: %+v", c)
+	}
+}

@@ -206,8 +206,8 @@ func stateChange(p Memory, o Observation, nick, species string, now time.Time) [
 			add(KindDied, SevBad, nick+" went belly-up",
 				fmt.Sprintf("Exited with code %d (%s)", o.ExitCode, ExitMeaning(o.ExitCode)))
 		}
-	case wasUp && o.State == "dead":
-		add(KindDied, SevBad, nick+" went belly-up", "Container is dead")
+	// "dead" (and "removing") is what Docker reports while it removes a
+	// container, so it's not a death: the next poll says it swam away.
 	case !wasUp && p.State != "paused" && isUp:
 		add(KindWoke, SevGood, nick+" woke up", "Container started")
 	case p.State == "paused" && isUp:

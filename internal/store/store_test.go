@@ -351,3 +351,32 @@ func TestMoodsAndJournalBetween(t *testing.T) {
 		t.Errorf("first: %v", first)
 	}
 }
+
+func TestRollupRecordsWatchedMinutes(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
+	// Tidepool starts at 23:00 and watches two creatures for the last hour.
+	for m := 0; m < 60; m++ {
+		at := day.Add(23*time.Hour + time.Duration(m)*time.Minute)
+		s.AddSamples(ctx, at, map[string]Sample{"a": {CPU: 1}, "b": {CPU: 1}})
+	}
+	if err := s.RollupDay(ctx, day, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	w, err := s.Watched(ctx, "2026-03-01")
+	if err != nil || w["2026-03-02"] != 60 {
+		t.Fatalf("watched = %v, %v", w, err)
+	}
+
+	// A day rolled up before the watched table existed falls back to the
+	// longest any creature was up.
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO daily VALUES
+		('a','2026-02-20',1,1,1,1,1,1,300,0), ('b','2026-02-20',1,1,1,1,1,1,420,0)`); err != nil {
+		t.Fatal(err)
+	}
+	w, err = s.Watched(ctx, "2026-02-01")
+	if err != nil || w["2026-02-20"] != 420 || w["2026-03-02"] != 60 {
+		t.Fatalf("watched with old days = %v, %v", w, err)
+	}
+}

@@ -70,12 +70,14 @@ button { font: inherit; color: inherit; }
   transition: opacity .4s, transform .4s;
 }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand > div { min-width: 0; } /* let the name and host line ellipsize instead of running under the mood pill */
 .brand img { flex: none; filter: drop-shadow(0 2px 6px rgba(94, 234, 212, .35)); }
 .brand h1 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: .2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brand p { margin: 0; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 36vw; }
 
 .mood {
   display: flex; align-items: center; gap: 8px;
+  flex: none;
   margin: 0 auto;
   padding: 6px 14px;
   border-radius: 999px;
@@ -413,7 +415,9 @@ body.idle #tank { cursor: none; }
   .brand { flex: 1; }
   .brand p { max-width: 50vw; }
   .mood { margin: 0; padding: 5px 10px; }
-  .actions { width: 100%; justify-content: space-between; }
+  .actions { width: 100%; justify-content: space-between; gap: 0; }
+  /* Eleven buttons don't fit at 36px on a phone: let them share the row. */
+  .actions .icon-btn { flex: 1 1 0; min-width: 0; max-width: 36px; width: auto; }
   .sep { display: none; }
   .banner { top: calc(112px + var(--safe-top)); font-size: 11.5px; padding: 5px 12px; border-radius: 12px; width: max-content; max-width: calc(100vw - 32px); }
   .drawer, .card {

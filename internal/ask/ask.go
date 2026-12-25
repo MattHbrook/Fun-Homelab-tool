@@ -98,6 +98,10 @@ type query struct {
 	w    World
 	per  period
 	fish []tank.Fish // creatures the question names, best match first
+	// group is set when the question names a compose project ("immich")
+	// rather than one creature: its members are in groupFish.
+	group     string
+	groupFish []tank.Fish
 }
 
 // Ask answers q.
@@ -248,24 +252,45 @@ func (q *query) orDefault(kind string) period {
 // service, longest match first.
 func (q *query) named() []tank.Fish {
 	type hit struct {
-		f tank.Fish
-		n int
+		f         tank.Fish
+		n         int
+		byProject bool
 	}
+	squashed := q.squashedPhrases()
 	var hits []hit
+	spaced := strings.NewReplacer("-", " ", "_", " ", ".", " ")
+	try := func(n string, best *int) bool {
+		n = normalise(n)
+		if len(n) < 2 || stop[n] {
+			return false
+		}
+		score := 0
+		if strings.Contains(q.text, " "+n+" ") {
+			score = len(n)
+		} else if sq := squash(n); len(sq) >= 4 && squashed[sq] {
+			// "home assistant" for homeassistant, "uptimekuma" for uptime-kuma
+			score = len(sq)
+		}
+		if score > *best {
+			*best = score
+			return true
+		}
+		return false
+	}
 	for _, f := range q.w.Fish {
-		best := 0
-		spaced := strings.NewReplacer("-", " ", "_", " ", ".", " ")
+		best, byProject := 0, false
 		for _, n := range []string{f.Key, f.Name, f.Nickname, f.Service, spaced.Replace(f.Name), spaced.Replace(f.Service)} {
-			n = normalise(n)
-			if len(n) < 2 || stop[n] {
-				continue
-			}
-			if strings.Contains(q.text, " "+n+" ") && len(n) > best {
-				best = len(n)
+			try(n, &best)
+		}
+		if f.Project != "" {
+			for _, n := range []string{f.Project, spaced.Replace(f.Project)} {
+				if try(n, &best) {
+					byProject = true
+				}
 			}
 		}
 		if best > 0 {
-			hits = append(hits, hit{f, best})
+			hits = append(hits, hit{f, best, byProject})
 		}
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].n > hits[j].n })
@@ -273,7 +298,45 @@ func (q *query) named() []tank.Fish {
 	for i, h := range hits {
 		out[i] = h.f
 	}
+	// A project name that matched best, shared by several creatures: the
+	// question is about the whole stack.
+	if len(hits) > 0 && hits[0].byProject {
+		proj := hits[0].f.Project
+		var members []tank.Fish
+		for _, f := range q.w.Fish {
+			if f.Project == proj {
+				members = append(members, f)
+			}
+		}
+		if len(members) > 1 {
+			q.group, q.groupFish = proj, members
+		}
+	}
 	return out
+}
+
+// squashedPhrases joins every run of one to three words of the question
+// without spaces, so a name written with or without spaces still matches.
+func (q *query) squashedPhrases() map[string]bool {
+	words := strings.Fields(q.text)
+	out := map[string]bool{}
+	for i := range words {
+		var b strings.Builder
+		for j := i; j < len(words) && j < i+3; j++ {
+			b.WriteString(squash(words[j]))
+			out[b.String()] = true
+		}
+	}
+	return out
+}
+
+func squash(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, strings.ToLower(s))
 }
 
 // stop words never count as a creature's name, even if a container is
@@ -293,6 +356,8 @@ func (q *query) answer() Answer {
 		return q.last(q.fish[0])
 	case len(q.fish) > 0 && q.hasStem("restart", "crash", "die", "died", "incident", "trouble") && q.has("how many", "how often", "count"):
 		return q.incidents(q.fish[0].Key)
+	case q.group != "" && !q.has("most", "who", "which", "top", "everyone", "all"):
+		return q.groupStatus()
 	case len(q.fish) > 0 && !q.has("most", "who", "which", "top", "everyone", "all"):
 		return q.status(q.fish[0])
 	case q.hasStem("restart", "crash", "die", "died", "incident", "trouble", "unstable", "flak", "fell over", "fall over") && q.has("most", "who", "which", "top", "how many", "count", "anyone", "anybody", "any", "many", "everyone", "list"):
@@ -323,6 +388,9 @@ func (q *query) answer() Answer {
 		return q.count()
 	case q.hasStem("happen", "going on", "event", "news", "miss", "summary", "recap", "what is up", "anything") || q.per.set:
 		return q.events()
+	}
+	if q.has("nas", "server", "homelab", "home lab", "everything", "overall", "reef", "everyone") || strings.Trim(q.text, " ") == "how is the tank" {
+		return q.overview()
 	}
 	return Answer{Intent: IntentUnknown, Text: "I didn't catch that. I know about restarts, memory, CPU, the clinic, updates, newcomers and what happened when. Try one of these:", Suggest: Examples}
 }
@@ -408,6 +476,9 @@ func (q *query) incidents(only string) Answer {
 
 func (q *query) memory() Answer {
 	a := Answer{Intent: IntentMemory}
+	if q.hasStem("limit", "cap") {
+		return q.limits()
+	}
 	if q.per.set && q.per.days {
 		peak := map[string]uint64{}
 		for k, ds := range q.w.Days {
@@ -453,6 +524,142 @@ func (q *query) memory() Answer {
 		a.Fish = append(a.Fish, f.Key)
 	}
 	return a
+}
+
+// limits answers "who is near its memory limit?" and "who has no limit?".
+func (q *query) limits() Answer {
+	a := Answer{Intent: IntentMemory}
+	run := q.running()
+	if q.has("no", "without", "unlimited", "missing") {
+		var none []tank.Fish
+		for _, f := range run {
+			if f.MemCap == 0 {
+				none = append(none, f)
+			}
+		}
+		sort.SliceStable(none, func(i, j int) bool { return none[i].MemBytes > none[j].MemBytes })
+		if len(none) == 0 {
+			a.Text = "Every running creature has a memory limit."
+			return a
+		}
+		a.Text = fmt.Sprintf("%s no memory limit, so %s could eat the whole host.", capFirst(hasHave(len(none))), itThey(len(none)))
+		for _, f := range none {
+			a.Lines = append(a.Lines, Line{Key: f.Key, Text: f.Nickname, Detail: "using " + keeper.Bytes(f.MemBytes)})
+			a.Fish = append(a.Fish, f.Key)
+		}
+		return a
+	}
+	var capped []tank.Fish
+	for _, f := range run {
+		if f.MemCap > 0 {
+			capped = append(capped, f)
+		}
+	}
+	if len(capped) == 0 {
+		a.Text = "Nobody running has a memory limit, so nobody can hit one."
+		return a
+	}
+	share := func(f tank.Fish) float64 { return float64(f.MemBytes) / float64(f.MemCap) }
+	sort.SliceStable(capped, func(i, j int) bool { return share(capped[i]) > share(capped[j]) })
+	top := capped[0]
+	a.Text = fmt.Sprintf("%s is closest to its limit: %s of %s (%.0f%%).", top.Nickname, keeper.Bytes(top.MemBytes), keeper.Bytes(top.MemCap), share(top)*100)
+	if share(top) < 0.5 {
+		a.Text += " Nobody is anywhere near theirs."
+	}
+	for _, f := range capped[:min(5, len(capped))] {
+		l := Line{Key: f.Key, Text: f.Nickname, Detail: fmt.Sprintf("%s of %s (%.0f%%)", keeper.Bytes(f.MemBytes), keeper.Bytes(f.MemCap), share(f)*100)}
+		if share(f) >= 0.9 {
+			l.Severity = tank.SevWarn
+		}
+		a.Lines = append(a.Lines, l)
+		a.Fish = append(a.Fish, f.Key)
+	}
+	return a
+}
+
+// groupStatus answers about a whole compose project ("how is immich?").
+func (q *query) groupStatus() Answer {
+	a := Answer{Intent: IntentStatus}
+	fs := append([]tank.Fish(nil), q.groupFish...)
+	sort.SliceStable(fs, func(i, j int) bool { return fs[i].MemBytes > fs[j].MemBytes })
+	var mem uint64
+	var cpu float64
+	running, trouble := 0, 0
+	for _, f := range fs {
+		if f.State == "running" {
+			running++
+			mem += f.MemBytes
+			cpu += f.CPU
+		}
+		if f.Condition == tank.CondGhost || f.Condition == tank.CondSick || f.Condition == tank.CondFrantic {
+			trouble++
+		}
+	}
+	notes := 0
+	for _, d := range q.w.Clinic {
+		for _, f := range fs {
+			if d.Key == f.Key {
+				notes++
+			}
+		}
+	}
+	a.Text = fmt.Sprintf("%s is %s, %d running", capFirst(q.group), plural(len(fs), "creature"), running)
+	switch {
+	case trouble > 0:
+		a.Text += fmt.Sprintf(", %s in trouble", count(trouble))
+	case running == len(fs):
+		a.Text += ", all of them fine"
+	}
+	a.Text += fmt.Sprintf(". Together they use %s of a core and %s.", pct(cpu), keeper.Bytes(mem))
+	if notes > 0 {
+		a.Text += fmt.Sprintf(" Dr. Tidepool has %s about them.", plural(notes, "note"))
+	}
+	for _, f := range fs {
+		d := f.Condition
+		if f.State == "running" {
+			d += ", " + keeper.Bytes(f.MemBytes)
+			if f.MemCap > 0 {
+				d += fmt.Sprintf(" of %s", keeper.Bytes(f.MemCap))
+			}
+		}
+		l := Line{Key: f.Key, Text: f.Nickname, Detail: d}
+		if f.Condition == tank.CondGhost || f.Condition == tank.CondSick || f.Condition == tank.CondFrantic {
+			l.Severity = tank.SevBad
+		}
+		a.Lines = append(a.Lines, l)
+		a.Fish = append(a.Fish, f.Key)
+	}
+	return a
+}
+
+// overview answers "how is the NAS?": counts, trouble and the doctor.
+func (q *query) overview() Answer {
+	c := q.clinic()
+	run := q.running()
+	var mem uint64
+	for _, f := range run {
+		mem += f.MemBytes
+	}
+	if len(run) == len(q.w.Fish) {
+		c.Text = fmt.Sprintf("All %s are running, using %s between them. %s", plural(len(q.w.Fish), "creature"), keeper.Bytes(mem), c.Text)
+	} else {
+		c.Text = fmt.Sprintf("%d of %d creatures are running, using %s between them. %s", len(run), len(q.w.Fish), keeper.Bytes(mem), c.Text)
+	}
+	return c
+}
+
+func hasHave(n int) string {
+	if n == 1 {
+		return "one creature has"
+	}
+	return count(n) + " creatures have"
+}
+
+func itThey(n int) string {
+	if n == 1 {
+		return "it"
+	}
+	return "any of them"
 }
 
 func (q *query) cpu() Answer {

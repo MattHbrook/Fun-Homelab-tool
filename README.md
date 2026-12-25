@@ -115,12 +115,15 @@ the sand). The water turned murky because the tank's mood dropped.
   the tank (a week, a month, 100 and 200 days, every year) a creature wears a
   party hat, sheds the odd puff of confetti and gets a journal line
   (`birthday`). Age counts from the first time Tidepool saw a container with
-  that name, so a container recreated under the same name keeps its age.
+  that name, or from when Docker created it if that's earlier, so a container
+  recreated under the same name keeps its age. Lifetime uptime counts only the
+  time Tidepool was watching.
 - **Ask the tank** (the speech-bubble button, or `A`): ask questions in plain
   words. Try "what happened last night?", "who restarted the most this week?",
   "who's using the most memory?", "who worked hardest yesterday?", "is plex ok?",
-  "when did sonarr last update?", "is anything wrong?" or "who's been here
-  longest?". The creatures in the answer light up in the tank, and tapping a
+  "when did sonarr last update?", "is anything wrong?", "who's been here
+  longest?", "how is the nas?", "how is immich?" (a whole compose project),
+  "what's near its memory limit?" or "which have no memory limit?". The creatures in the answer light up in the tank, and tapping a
   line opens that creature's card. Answers come from a small deterministic
   parser over what Tidepool already records (the snapshot, the last month of
   journal and daily rollups, and the clinic). There's no language model, and

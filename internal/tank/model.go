@@ -82,7 +82,9 @@ type Observation struct {
 	ExitCode  int
 	OOMKilled bool
 	StartedAt time.Time
-	Restarts  int // docker's RestartCount for this container instance
+	Created   time.Time // when Docker created this container instance
+	Seen      time.Time // when this was observed; zero means now
+	Restarts  int       // docker's RestartCount for this container instance
 
 	MemCap        uint64
 	RestartPolicy string
@@ -122,6 +124,10 @@ func ExitCodeFromStatus(status string) (int, bool) {
 	return parseInt(status[i+1 : j])
 }
 
+// NeverStartedAfter is how long a created container may wait to start before
+// it counts as asleep rather than hatching.
+const NeverStartedAfter = 10 * time.Minute
+
 // BusyCPU is the CPU% (of one core) above which a creature counts as busy.
 const BusyCPU = 85.0
 
@@ -144,6 +150,16 @@ func ConditionOf(o Observation) string {
 	case "paused":
 		return CondFrozen
 	case "created":
+		// Just created: about to start. Created long ago and never started
+		// (a spare, or a compose service you only run by hand): asleep, not
+		// an egg that never hatches.
+		now := o.Seen
+		if now.IsZero() {
+			now = time.Now()
+		}
+		if !o.Created.IsZero() && now.Sub(o.Created) > NeverStartedAfter {
+			return CondSleeping
+		}
 		return CondHatching
 	case "exited":
 		if CleanExit(o.ExitCode, o.OOMKilled) {

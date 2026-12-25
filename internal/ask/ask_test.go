@@ -159,3 +159,53 @@ func TestHistoryWindowAndRunes(t *testing.T) {
 		t.Errorf("rune cap: %d runes, valid %v", len([]rune(a.Question)), utf8.ValidString(a.Question))
 	}
 }
+
+// Questions asked of the real tank that came back wrong in v3.0.0.
+func TestRealTankQuestions(t *testing.T) {
+	mb := uint64(1 << 20)
+	w := World{Now: now, Loc: loc, Fish: []tank.Fish{
+		{Key: "homeassistant", Name: "homeassistant", Nickname: "Homeassistant the Helper", Project: "homeassistant", State: "running", Condition: "thriving", MemBytes: 756 * mb, MemCap: 2048 * mb},
+		{Key: "immich_server", Name: "immich_server", Nickname: "Immich Server the Bubbly", Project: "immich", State: "running", Condition: "thriving", CPU: 1, MemBytes: 498 * mb, MemCap: 3072 * mb},
+		{Key: "immich_postgres", Name: "immich_postgres", Nickname: "Immich Postgres", Project: "immich", State: "running", Condition: "thriving", CPU: 0.5, MemBytes: 221 * mb, MemCap: 1024 * mb},
+		{Key: "immich_machine_learning", Name: "immich_machine_learning", Nickname: "Chef Immich Machine Learning", Project: "immich", State: "running", Condition: "thriving", MemBytes: 44 * mb, MemCap: 1500 * mb},
+		{Key: "netdata", Name: "netdata", Nickname: "Netdata the Noisy", Project: "docker-monitoring", State: "running", Condition: "thriving", MemBytes: 327 * mb, MemCap: 400 * mb},
+		{Key: "plex", Name: "plex", Nickname: "Plex the Entertainer", Project: "plex-server", State: "running", Condition: "thriving", MemBytes: 913 * mb},
+		{Key: "uptime-kuma", Name: "uptime-kuma", Nickname: "Uptime Kuma the Snacky", Project: "docker-monitoring", State: "running", Condition: "thriving", MemBytes: 135 * mb},
+	}}
+	cases := []struct{ q, intent, text, first string }{
+		{"is home assistant ok?", IntentStatus, "Homeassistant the Helper is thriving", "homeassistant"},
+		{"how much memory is immich using", IntentStatus, "Immich is three creatures, 3 running, all of them fine. Together they use 1.5% of a core and 763 MB.", "immich_server"},
+		{"why is immich sick?", IntentStatus, "Immich is three creatures", "immich_server"},
+		{"how is immich server", IntentStatus, "Immich Server the Bubbly is thriving", "immich_server"},
+		{"what's near its memory limit", IntentMemory, "Netdata the Noisy is closest to its limit: 327 MB of 400 MB (82%).", "netdata"},
+		{"which containers have no memory limit", IntentMemory, "Two creatures have no memory limit", "plex"},
+		{"how is the nas?", IntentClinic, "All seven creatures are running, using 2.8 GB between them. All good.", ""},
+		{"how is uptimekuma", IntentStatus, "Uptime Kuma the Snacky", "uptime-kuma"},
+	}
+	for _, c := range cases {
+		a := Ask(c.q, w)
+		if a.Intent != c.intent || !strings.Contains(a.Text, c.text) {
+			t.Errorf("%q: [%s] %s\n  want [%s] containing %q", c.q, a.Intent, a.Text, c.intent, c.text)
+			continue
+		}
+		if c.first != "" && (len(a.Fish) == 0 || a.Fish[0] != c.first) {
+			t.Errorf("%q: fish %v, want %s first", c.q, a.Fish, c.first)
+		}
+	}
+}
+
+// A project named like one of its containers asks about that container.
+func TestProjectNamedLikeItsContainer(t *testing.T) {
+	w := World{Now: now, Loc: loc, Fish: []tank.Fish{
+		{Key: "jellyfin", Name: "jellyfin", Nickname: "Jellyfin the Glowing", Project: "jellyfin", State: "running", Condition: "thriving"},
+		{Key: "jellyfin-vue", Name: "jellyfin-vue", Nickname: "Jellyfin Vue", Project: "jellyfin", State: "running", Condition: "thriving"},
+	}}
+	a := Ask("how is jellyfin?", w)
+	if a.Intent != IntentStatus || !strings.Contains(a.Text, "Jellyfin the Glowing is thriving") || len(a.Fish) != 1 {
+		t.Fatalf("[%s] %s %v", a.Intent, a.Text, a.Fish)
+	}
+	// "host" is not the NAS: it falls through to the usual suggestions.
+	if a := Ask("which host is jellyfin on", w); a.Intent == IntentClinic && strings.Contains(a.Text, "creatures are running") {
+		t.Fatalf("host question gave the overview: %s", a.Text)
+	}
+}
