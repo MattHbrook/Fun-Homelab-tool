@@ -23,6 +23,34 @@ export class Doctor {
     this.tx = 0; this.ty = 0;
     this.sparkle = 0;
     this.placed = false;
+    this.houseCall = null; // key of a creature someone called the doctor to by hand
+  }
+
+  /** Send the doctor to one creature now, sick or not. Returns false if it isn't in the tank. */
+  call(key) {
+    const e = this.tank.entities.get(key);
+    if (!e || !e.data || e.leaving) return false;
+    this.houseCall = key;
+    this.patient = key;
+    this.visit = VISIT;
+    return true;
+  }
+
+  /** True when (x, y) is on the doctor. */
+  hit(x, y) {
+    if (!this.placed) return false;
+    const u = this.tank.U * 0.72;
+    return Math.hypot(this.x - x, this.y - y) < u * 1.6 + 6;
+  }
+
+  /** What the doctor is up to, in a few words, for its name tag. */
+  status() {
+    const p = this.patient && this.tank.entities.get(this.patient);
+    if (!p || !p.data) return 'Resting at the cleaning station';
+    const who = p.data.nickname || p.data.name;
+    const near = Math.hypot(this.tx - this.x, this.ty - this.y) < p.u * 1.2;
+    if (this.patient === this.houseCall) return near ? `House call: checking on ${who}` : `House call: on the way to ${who}`;
+    return near ? `On rounds: examining ${who}` : `On rounds: heading to ${who}`;
   }
 
   /** Keys of creatures with an open diagnosis, worst first. */
@@ -50,7 +78,9 @@ export class Doctor {
       this.x = s.x; this.y = s.y; this.placed = true;
     }
     const sick = this.patients();
-    if (this.patient && !sick.includes(this.patient)) { this.patient = null; this.visit = 0; }
+    if (this.houseCall && !t.entities.has(this.houseCall)) this.houseCall = null;
+    if (this.patient && this.patient !== this.houseCall && !sick.includes(this.patient)) { this.patient = null; this.visit = 0; }
+    if (this.patient && !t.entities.has(this.patient)) { this.patient = null; this.visit = 0; }
     if (!this.patient && sick.length) {
       this.queue = this.queue.filter(k => sick.includes(k));
       if (!this.queue.length) this.queue = sick.slice();
@@ -68,6 +98,9 @@ export class Doctor {
       this.tx = p.x + side * (reach + nib);
       this.ty = p.y - p.u * 0.25 + Math.sin(t.t * 2.3) * p.u * 0.2;
       const d = Math.hypot(this.tx - this.x, this.ty - this.y);
+      // Like fish at a real cleaning station, the patient holds still once the
+      // doctor is close, so a quick swimmer doesn't turn the checkup into a chase.
+      if (d < p.u * 3) p.pause = Math.max(p.pause || 0, 0.4);
       if (d < p.u * 1.2) {
         this.visit -= dt;
         speed = 1.4 * U;
@@ -76,9 +109,13 @@ export class Doctor {
           this.sparkle = 0.45;
           t.effects.push({ kind: 'spark', x: this.x + this.dir * U * 0.7, y: this.y, vx: (Math.random() - 0.5) * 30, vy: -20 - Math.random() * 20, life: 0.8, color: '#e0f2fe', r: 1.6 });
         }
-        if (this.visit <= 0) this.patient = null;
+        if (this.visit <= 0) {
+          if (this.patient === this.houseCall) this.houseCall = null;
+          this.patient = null;
+        }
       } else {
-        speed = 3.4 * U;
+        // Out-swim the patient, however fast it's going.
+        speed = Math.max(3.4 * U, Math.hypot(p.vx || 0, p.vy || 0) * 1.3);
       }
     } else {
       // Off duty: potter about the cleaning station.
@@ -167,6 +204,41 @@ export class Doctor {
     ctx.beginPath(); ctx.arc(u * 0.55, -u * 0.4, u * 0.05, 0, TAU); ctx.fill();
     ctx.restore();
   }
+}
+
+/** The doctor's name tag: always with name tags on, bigger with its status when hovered. */
+export function drawDoctorLabel(ctx, doc, { labels, hovered }) {
+  if (!doc.placed || !(labels || hovered)) return;
+  const t = doc.tank;
+  const u = t.U * 0.72;
+  const text = 'Dr. Tidepool';
+  ctx.save();
+  ctx.font = `${hovered ? 600 : 500} ${hovered ? 13 : 11}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  const y = Math.min(doc.y + u * 0.7 + 4, t.H - 30);
+  const w = ctx.measureText(text).width + 12;
+  const cx = clamp(doc.x, w / 2 + 4, t.W - w / 2 - 4);
+  ctx.globalAlpha = hovered ? 0.95 : 0.75;
+  ctx.fillStyle = 'rgba(8,47,73,.7)';
+  ctx.beginPath();
+  ctx.roundRect ? ctx.roundRect(cx - w / 2, y, w, hovered ? 19 : 16, 8) : ctx.rect(cx - w / 2, y, w, hovered ? 19 : 16);
+  ctx.fill();
+  ctx.fillStyle = '#e0f2fe';
+  ctx.fillText(text, cx, y + (hovered ? 3 : 2));
+  if (hovered) {
+    const sub = `${doc.status()} · click for the Clinic`;
+    ctx.font = '500 10.5px ui-sans-serif, system-ui, sans-serif';
+    const w2 = ctx.measureText(sub).width + 12;
+    const cx2 = clamp(doc.x, w2 / 2 + 4, t.W - w2 / 2 - 4);
+    ctx.fillStyle = 'rgba(8,47,73,.7)';
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(cx2 - w2 / 2, y + 21, w2, 16, 8) : ctx.rect(cx2 - w2 / 2, y + 21, w2, 16);
+    ctx.fill();
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillText(sub, cx2, y + 23.5);
+  }
+  ctx.restore();
 }
 
 /** A small medical badge over a creature with an open diagnosis. */

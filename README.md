@@ -100,6 +100,11 @@ the sand). The water turned murky because the tank's mood dropped.
   open note, and each card gets a *Doctor's note*. Notes open and close in the
   journal (`diagnosed`, `cured`; add them to `TIDEPOOL_NOTIFY_EVENTS` to be
   told). It only reads what Tidepool already reads and never changes anything.
+  To spot the doctor, look for the slim blue fish with a black stripe and a
+  head mirror, tagged *Dr. Tidepool*: hover it to see what it's doing, and click
+  it to open the Clinic. Press the stethoscope on any creature's card to call a
+  **house call**, and the doctor swims over for a checkup, sick or not (the
+  patient holds still while it's examined).
 - **Biographies**: Tidepool rolls each day up into a summary (CPU and memory,
   uptime, incidents) and keeps a year of them, long after the per-minute
   samples have aged out. From that history creatures earn personalities,

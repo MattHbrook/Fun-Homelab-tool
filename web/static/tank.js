@@ -2,7 +2,7 @@
 import { drawCreature, RADIUS, palette } from './creatures.js';
 import { Seasonal } from './seasons.js';
 import { Decor } from './decor.js';
-import { Doctor, drawDiagBadge } from './doctor.js';
+import { Doctor, drawDiagBadge, drawDoctorLabel } from './doctor.js';
 
 const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -38,6 +38,7 @@ export class Tank {
     this.onHover = opts.onHover || (() => {});
     this.onFeed = opts.onFeed || (() => {});
     this.onDecor = opts.onDecor || (() => {});
+    this.onDoctor = opts.onDoctor || (() => {});
     this.entities = new Map();
     this.bubbles = [];
     this.motes = [];
@@ -46,6 +47,8 @@ export class Tank {
     this.plants = [];
     this.selected = null;
     this.hovered = null;
+    this.doctorHovered = false;
+    this.pointer = null; // last pointer position over the canvas, for the moving doctor
     this.highlight = null; // Set of keys or null
     this.labels = true;
     this.mood = { score: 100 };
@@ -81,7 +84,7 @@ export class Tank {
     this.resize();
     window.addEventListener('resize', () => this.resize());
     canvas.addEventListener('pointermove', e => this.pointerMove(e));
-    canvas.addEventListener('pointerleave', () => { this.hovered = null; this.onHover(null); });
+    canvas.addEventListener('pointerleave', () => { this.hovered = null; this.doctorHovered = false; this.pointer = null; this.onHover(null); });
     canvas.addEventListener('pointerdown', e => this.pointerDown(e));
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) this.last = performance.now();
@@ -285,11 +288,14 @@ export class Tank {
 
   pointerMove(ev) {
     const p = this.pos(ev);
-    const e = this.hit(p.x, p.y);
+    if (ev.pointerType === 'mouse') this.pointer = p;
+    // The doctor swims on top of everyone, so it wins the hover.
+    this.doctorHovered = this.doctor.hit(p.x, p.y);
+    const e = this.doctorHovered ? null : this.hit(p.x, p.y);
     const k = e ? e.key : null;
-    const d = e ? null : this.decor.hit(p.x, p.y);
+    const d = e || this.doctorHovered ? null : this.decor.hit(p.x, p.y);
     this.decor.hovered = d ? d.entity : null;
-    this.canvas.style.cursor = k || d ? 'pointer' : 'crosshair';
+    this.canvas.style.cursor = k || d || this.doctorHovered ? 'pointer' : 'crosshair';
     if (k !== this.hovered) {
       this.hovered = k;
       this.onHover(k);
@@ -298,6 +304,7 @@ export class Tank {
 
   pointerDown(ev) {
     const p = this.pos(ev);
+    if (this.doctor.hit(p.x, p.y)) { this.onDoctor(); return; }
     const e = this.hit(p.x, p.y);
     if (e) {
       e.wiggle = 1;
@@ -341,6 +348,14 @@ export class Tank {
     this.seasonal.update(dt);
     this.decor.update(dt);
     this.doctor.update(dt);
+    // The doctor keeps swimming under a still mouse, so re-check its hover.
+    if (this.pointer) {
+      const on = this.doctor.hit(this.pointer.x, this.pointer.y);
+      if (on !== this.doctorHovered) {
+        this.doctorHovered = on;
+        if (!this.hovered && !this.decor.hovered) this.canvas.style.cursor = on ? 'pointer' : 'crosshair';
+      }
+    }
     this.musicLevel += ((this.music ? 1 : 0) - this.musicLevel) * Math.min(1, dt * 0.8);
     if (this.musicLevel < 0.002) this.musicLevel = 0;
     const { W, H, floorY } = this;
@@ -790,6 +805,7 @@ export class Tank {
     const rank = e => (e.key === this.selected ? 3 : e.key === this.hovered ? 2 : 0) + e.u / 100;
     for (const e of [...ents].sort((a, b) => rank(b) - rank(a))) this.drawLabel(ctx, e, hl);
     this.decor.drawLabel(ctx);
+    drawDoctorLabel(ctx, this.doctor, { labels: this.labels && !hl, hovered: this.doctorHovered });
     this.decor.drawTint(ctx);
     this.drawZoneLabels(ctx);
 
