@@ -111,3 +111,18 @@ func TestHATokenCleaning(t *testing.T) {
 		t.Fatalf("want a hidden-characters error without the token, got %v", err)
 	}
 }
+
+func TestDigest(t *testing.T) {
+	c, err := Load(env(map[string]string{"TIDEPOOL_DIGEST": "07:30", "TIDEPOOL_NOTIFY_URL": "http://ntfy/x"}))
+	if err != nil || c.Digest != "07:30" || !c.Doctor {
+		t.Fatalf("%+v %v", c.Digest, err)
+	}
+	for _, bad := range []map[string]string{
+		{"TIDEPOOL_DIGEST": "8am", "TIDEPOOL_NOTIFY_URL": "http://ntfy/x"},
+		{"TIDEPOOL_DIGEST": "08:00"}, // nowhere to send it
+	} {
+		if _, err := Load(env(bad)); err == nil {
+			t.Errorf("accepted %v", bad)
+		}
+	}
+}

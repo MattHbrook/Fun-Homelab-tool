@@ -593,11 +593,12 @@ async function renderGuide() {
     el('ul', { class: 'tips' },
       el('li', {}, 'Tap open water to drop food. Hungry creatures come to eat.'),
       el('li', {}, 'Tap a creature to see its stats, history, and to rename it.'),
-      el('li', {}, 'Keys: ', el('kbd', { text: 'J' }), ' journal, ', el('kbd', { text: 'C' }), ' creatures, ', el('kbd', { text: 'R' }), ' records, ', el('kbd', { text: 'D' }), ' clinic, ',
+      el('li', {}, 'Keys: ', el('kbd', { text: 'J' }), ' journal, ', el('kbd', { text: 'C' }), ' creatures, ', el('kbd', { text: 'R' }), ' records, ', el('kbd', { text: 'D' }), ' clinic, ', el('kbd', { text: 'T' }), ' the Times, ',
         el('kbd', { text: 'L' }), ' name tags, ', el('kbd', { text: 'S' }), ' sound, ', el('kbd', { text: 'F' }), ' fullscreen, ', el('kbd', { text: '/' }), ' search, ', el('kbd', { text: 'Esc' }), ' close.'),
       el('li', {}, 'Add ', el('code', { text: '?kiosk' }), ' to the URL for a wall tablet: no buttons, a clock, auto-hiding chrome.'),
       el('li', {}, 'The little striped fish with a head mirror is Dr. Tidepool. It visits anyone with an open diagnosis (the ',
         el('b', { text: '+' }), ' badge). Open the Clinic to read the notes.'),
+      el('li', {}, 'The ', el('a', { href: 'times' }, 'Tidepool Times'), ' is a daily newspaper of the tank: what happened overnight, the clinic, records and a creature of the day. Back issues by date.'),
       el('li', {}, 'Creatures earn personalities from their history (Night owl, Rock solid, Glutton...), shown on their card. On anniversaries in the tank they wear a party hat.'),
       el('li', {}, 'Search understands ', el('code', { text: 'is:sick' }), ', ', el('code', { text: 'is:patient' }), ', ', el('code', { text: 'species:crab' }), ', ', el('code', { text: 'project:immich' }), ', ', el('code', { text: 'host:mac' }), '.'),
       el('li', {}, 'The reef dresses up in late October, December, New Year and mid-February. Preview with ',
@@ -1011,6 +1012,7 @@ document.addEventListener('keydown', ev => {
   else if (k === 'c') openTab('creatures');
   else if (k === 'r') openTab('records');
   else if (k === 'd') openTab('clinic');
+  else if (k === 't' && !state.kiosk) location.href = 'times';
   else if (k === 'g' || k === '?') openTab('guide');
   else if (k === 'l') setLabels(!state.labels);
   else if (k === 's') setSound(!state.sound);

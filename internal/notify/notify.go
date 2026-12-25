@@ -95,13 +95,42 @@ func (n *Notifier) Handle(e tank.Entry) {
 // Build creates the HTTP request for an entry.
 func (n *Notifier) Build(ctx context.Context, e tank.Entry) (*http.Request, error) {
 	link := ""
-	if n.BaseURL != "" {
+	if n.BaseURL != "" && e.Key != "" {
 		link = n.BaseURL + "/#fish=" + url.PathEscape(e.Key)
 	}
+	return n.build(ctx, e, link)
+}
+
+// KindDigest is the notification kind of the morning paper.
+const KindDigest = "digest"
+
+// Digest sends the day's edition of the Tidepool Times. It isn't a journal
+// entry, so the kind filter and cooldown don't apply: setting
+// TIDEPOOL_DIGEST is the opt-in. path is the edition's link, like
+// "/times?date=2026-12-24", used when TIDEPOOL_BASE_URL is set.
+func (n *Notifier) Digest(ctx context.Context, title, message, path string, at time.Time) error {
+	if n == nil {
+		return nil
+	}
+	link := ""
+	if n.BaseURL != "" {
+		link = n.BaseURL + path
+	}
+	req, err := n.build(ctx, tank.Entry{Kind: KindDigest, Severity: tank.SevInfo, Title: title, Detail: message, Time: at}, link)
+	if err != nil {
+		return err
+	}
+	return n.do(req)
+}
+
+func (n *Notifier) build(ctx context.Context, e tank.Entry, link string) (*http.Request, error) {
 	switch n.Format {
 	case "ntfy":
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.URL,
-			bytes.NewBufferString(fmt.Sprintf("%s (%s)", e.Detail, e.Key)))
+		body := e.Detail
+		if e.Key != "" {
+			body = fmt.Sprintf("%s (%s)", e.Detail, e.Key)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.URL, bytes.NewBufferString(body))
 		if err != nil {
 			return nil, err
 		}
@@ -109,6 +138,9 @@ func (n *Notifier) Build(ctx context.Context, e tank.Entry) (*http.Request, erro
 		// The fish emoji comes from the tropical_fish tag instead.
 		req.Header.Set("Title", mime.QEncoding.Encode("utf-8", e.Title))
 		req.Header.Set("Tags", tagFor(e.Severity))
+		if e.Kind == KindDigest {
+			req.Header.Set("Tags", "newspaper,tropical_fish")
+		}
 		if e.Severity == tank.SevBad {
 			req.Header.Set("Priority", "high")
 		}
@@ -152,6 +184,10 @@ func (n *Notifier) Send(ctx context.Context, e tank.Entry) error {
 	if err != nil {
 		return err
 	}
+	return n.do(req)
+}
+
+func (n *Notifier) do(req *http.Request) error {
 	resp, err := n.Client.Do(req)
 	if err != nil {
 		return err

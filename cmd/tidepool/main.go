@@ -28,6 +28,7 @@ import (
 	"github.com/MattHbrook/Tidepool/internal/server"
 	"github.com/MattHbrook/Tidepool/internal/store"
 	"github.com/MattHbrook/Tidepool/internal/tank"
+	"github.com/MattHbrook/Tidepool/internal/times"
 	"github.com/MattHbrook/Tidepool/web"
 )
 
@@ -208,6 +209,9 @@ func run() error {
 
 	engErr := make(chan error, 1)
 	go func() { engErr <- eng.Run(ctx) }()
+	if cfg.Digest != "" && n != nil {
+		go deliverPaper(ctx, cfg.Digest, eng, n, log)
+	}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -224,4 +228,37 @@ func run() error {
 	}
 	log.Info("tidepool drained; goodbye")
 	return nil
+}
+
+// deliverPaper sends the Tidepool Times through the notifier every day at
+// hh:mm local time (TIDEPOOL_DIGEST).
+func deliverPaper(ctx context.Context, at string, eng *engine.Engine, n *notify.Notifier, log *slog.Logger) {
+	hh, mm, err := times.ParseClock(at)
+	if err != nil {
+		log.Warn("digest", "err", err)
+		return
+	}
+	log.Info("morning paper enabled", "at", at)
+	for {
+		next := times.NextAt(time.Now(), hh, mm)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Until(next)):
+		}
+		ed, err := eng.Edition(ctx, "")
+		if err != nil {
+			log.Warn("digest: writing the paper", "err", err)
+			continue
+		}
+		title := fmt.Sprintf("%s · %s", ed.Masthead, ed.Dateline)
+		msg := ed.Headline + ". " + ed.Dek
+		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		if err := n.Digest(sctx, title, msg, "/times?date="+ed.Date, time.Now()); err != nil {
+			log.Warn("digest: sending", "err", err)
+		} else {
+			log.Info("digest sent", "headline", ed.Headline)
+		}
+		cancel()
+	}
 }
