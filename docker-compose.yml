@@ -7,7 +7,8 @@
 #
 # Two containers on a private network. Only the web UI port is published.
 # Tidepool never touches the Docker socket itself: it asks a socket proxy
-# that only allows read-only (GET) calls for containers, events and info.
+# that only allows the read-only calls it needs (list, inspect, stats, logs,
+# events, info), and only from the tidepool container.
 
 name: fun-homelab-tool
 
@@ -49,24 +50,33 @@ services:
       tidepool.nickname: Tidepool Itself
 
   socket-proxy:
-    image: tecnativa/docker-socket-proxy:3.4
+    # A socket proxy that allowlists by method *and path*: only the exact
+    # read-only calls Tidepool makes get through, and only from the tidepool
+    # container. (A section-based proxy that allows "GET /containers" also
+    # allows downloading any file from any container via /archive and
+    # /export; see docs/SECURITY-AUDIT.md.)
+    image: wollomatic/socket-proxy:1.14.0@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045
     container_name: tidepool-socket-proxy
     restart: unless-stopped
-    environment:
-      # Read-only: only these API sections answer, and only GET/HEAD.
-      CONTAINERS: 1
-      EVENTS: 1
-      INFO: 1
-      PING: 1
-      VERSION: 1
-      POST: 0
-      LOG_LEVEL: warning
+    # Root inside the container only to open the root-owned socket; no
+    # capabilities, read-only filesystem, no privilege escalation.
+    user: "0:0"
+    command:
+      - -loglevel=WARN
+      - -listenip=0.0.0.0
+      - -allowfrom=tidepool
+      - -allowhealthcheck
+      - -shutdowngracetime=5
+      - -allowGET=^/(v[0-9.]+/)?(_ping|version|info|events|containers/json|containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(json|stats|logs))$$
+      - -allowHEAD=^/(v[0-9.]+/)?_ping$$
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
       - backend
+    read_only: true
+    cap_drop: [ALL]
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2375/_ping"]
+      test: ["CMD", "./healthcheck"]
       interval: 30s
       timeout: 3s
       retries: 3

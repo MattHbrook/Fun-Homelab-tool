@@ -67,7 +67,7 @@ option changes it.
 
 | # | Severity | Finding | Status |
 |---|---|---|---|
-| 1 | **High** (extra hosts) / Medium | Socket proxy allows reading any file from any container | Fixed (PR B) |
+| 1 | **High** (extra hosts) / Medium | Socket proxy allows reading any file from any container | Fixed (PR B, #11) |
 | 2 | Medium | Webhook URL logged on failure, readable from the UI | Fixed (PR A) |
 | 3 | Medium | DNS rebinding: any web page can read the tank (and logs) | Fixed (PR A) |
 | 4 | Medium (if exposed) | Basic auth: ~4,400 password guesses a second, no logging | Fixed (PR A) |

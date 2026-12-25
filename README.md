@@ -253,6 +253,14 @@ Your journal, nicknames and history live in the `tidepool-data` volume (Compose
 prefixes it with the folder's name) and survive updates. Tidepool will even
 journal its own molt.
 
+**Coming from 3.0.0 or earlier:** 3.0.1 swaps the socket proxy for one that
+allowlists exact paths (see [Security](#security)), so take the new
+`docker-compose.yml` too, not just the image. If you cloned the repo:
+`git pull && docker compose pull && docker compose up -d`. Otherwise download
+the new `docker-compose.yml` over your old one first (your `.env` is separate
+and stays). `docker compose ps` should then show `tidepool-socket-proxy`
+running `wollomatic/socket-proxy` and healthy.
+
 ### Removing
 
 ```bash
@@ -305,10 +313,13 @@ Compose passes them to the container.
 Invalid values stop startup with a message naming every bad setting.
 
 **Using a socket proxy you already run.** If the server already runs a
-`tecnativa/docker-socket-proxy` (often on port 2375), you can delete the
-`socket-proxy` service and set `DOCKER_HOST=tcp://<server>:2375`, as long as that proxy has
-`CONTAINERS=1`, `EVENTS=1` and `INFO=1`. The bundled one is recommended: it's
-read-only and on a private network.
+socket proxy (often on port 2375), you can delete the `socket-proxy` service
+and set `DOCKER_HOST=tcp://<server>:2375`, as long as it answers `GET` for
+`/containers/json`, `/containers/{id}/json`, `/stats`, `/logs`, `/events` and
+`/info`. The bundled one is recommended: it allows only those paths, only from
+Tidepool, on a private network. A section-based proxy (`tecnativa` with
+`CONTAINERS=1`) also exposes `/archive` and `/export`, which read files out of
+containers.
 
 ## Field guide: how to read the tank
 
@@ -513,17 +524,30 @@ its Docker API over the LAN:
 # docker-compose.yml on the extra machine
 services:
   socket-proxy:
-    image: tecnativa/docker-socket-proxy:3.4
+    image: wollomatic/socket-proxy:1.14.0
     restart: unless-stopped
-    environment: { CONTAINERS: 1, EVENTS: 1, INFO: 1, PING: 1, VERSION: 1, POST: 0 }
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    command:
+      - -listenip=0.0.0.0
+      - -allowfrom=192.168.1.10    # the server that runs Tidepool, and nothing else
+      - -allowGET=^/(v[0-9.]+/)?(_ping|version|info|events|containers/json|containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(json|stats|logs))$$
+      - -allowHEAD=^/(v[0-9.]+/)?_ping$$
     volumes: [/var/run/docker.sock:/var/run/docker.sock:ro]
-    ports: ["2375:2375"]
+    ports: ["192.168.1.50:2375:2375"]   # this machine's LAN address
 ```
 
-This port has **no authentication**: anyone who can reach it can list containers
-and read their logs and files. Only publish it on a trusted LAN (or bind it to
-the LAN address, e.g. `192.168.1.50:2375:2375`) and never forward it to the
-internet.
+This port has **no password**, so lock it down twice: `-allowfrom` refuses
+every address except the Tidepool server's, and the allowlist only answers
+the read-only calls Tidepool makes (list, inspect, stats, logs, events,
+info). Never forward it to the internet. Avoid section-based proxies here
+(`tecnativa/docker-socket-proxy` with `CONTAINERS=1`): they also answer
+`/containers/{id}/archive` and `/export`, so anyone on your LAN could
+download any file from any container on that machine. Even with this
+allowlist, inspect shows each container's environment variables to whoever
+may connect, which is why `-allowfrom` matters.
 
 **2. On the server running Tidepool**, add the hosts to `.env` and recreate it:
 
@@ -585,16 +609,18 @@ tablet does less work than it did on v2.1.0.
 
 ## Security
 
-- Tidepool **never mounts the Docker socket**. The bundled
-  `tecnativa/docker-socket-proxy` does, read-only, and answers only `GET`s for
-  `/containers`, `/events`, `/info`, `/_ping` and `/version`. Verified in testing:
-  `/images`, `/volumes`, `/networks`, `/secrets` and any `POST` (e.g. restart) get
-  **403**.
-- `GET /containers` is one switch in the proxy, so it also covers reading a
-  container's logs and downloading files from it (`/archive`, `/export`). Tidepool
-  itself only ever lists, inspects, samples stats and (with `TIDEPOOL_LOGS=true`)
-  reads logs, but anything on the proxy's private network could read more. That
-  network holds only the proxy and Tidepool.
+- Tidepool **never mounts the Docker socket**. The bundled socket proxy
+  (`wollomatic/socket-proxy`) does, read-only, and allowlists by method and
+  path: only `GET` for `/containers/json`, `/containers/{id}/json`, `/stats`,
+  `/logs`, `/events`, `/info`, `/version` and `/_ping` (plus `HEAD /_ping`),
+  and only from the `tidepool` container. Verified in testing: `/archive`,
+  `/export`, `/top`, `/changes`, `attach`, `/images`, `/volumes`, `/networks`,
+  `/secrets`, any `POST`, `PUT` or `DELETE`, path tricks like
+  `/containers/../images/json`, and any other container on the network all
+  get **403**.
+- Inspect still includes every container's environment variables. Tidepool
+  never reads them, but that's why the proxy must stay unreachable: it sits
+  on a private network and answers only Tidepool.
 - **Logs are off by default.** Container output often contains tokens, emails or
   internal URLs, so `TIDEPOOL_LOGS=true` shows it to anyone who can open the UI.
   Turn on basic auth or Cloudflare Access first if the UI is reachable from
