@@ -17,7 +17,10 @@ concurrency:
 
 jobs:
   review:
-    if: github.event.pull_request.draft == false
+    # Dependabot PRs can't be reviewed: their runs get no repository
+    # secrets, the action refuses bot actors, and they edit workflow files
+    # (which the action skips anyway). Skip rather than fail.
+    if: github.event.pull_request.draft == false && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
