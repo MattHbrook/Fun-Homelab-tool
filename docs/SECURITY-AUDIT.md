@@ -67,16 +67,16 @@ option changes it.
 
 | # | Severity | Finding | Status |
 |---|---|---|---|
-| 1 | **High** (extra hosts) / Medium | Socket proxy allows reading any file from any container | Fixed (PR B) |
-| 2 | Medium | Webhook URL logged on failure, readable from the UI | Fixed (PR A) |
-| 3 | Medium | DNS rebinding: any web page can read the tank (and logs) | Fixed (PR A) |
-| 4 | Medium (if exposed) | Basic auth: ~4,400 password guesses a second, no logging | Fixed (PR A) |
-| 5 | Low | Idle connections never closed; memory climbs toward the cap | Fixed (PR A) |
-| 6 | Low | One client can take all 64 tank streams | Fixed (PR A) |
-| 7 | Low | Notifier follows redirects into the private network | Fixed (PR A) |
-| 8 | Low | Labels unbounded and unsanitised (200 KB nickname, bidi spoofing) | Fixed (PR A) |
-| 9 | Low | Supply chain: floating tags, unpinned actions, CI on a vulnerable Go | Fixed (PR B) |
-| 10 | Info | CSP without `frame-ancestors`/`base-uri`/`form-action`; `/healthz` talks with auth on; log errors echoed | Fixed (PR A) |
+| 1 | **High** (extra hosts) / Medium | Socket proxy allows reading any file from any container | Fixed (#11) |
+| 2 | Medium | Webhook URL logged on failure, readable from the UI | Fixed (#10) |
+| 3 | Medium | DNS rebinding: any web page can read the tank (and logs) | Fixed (#10) |
+| 4 | Medium (if exposed) | Basic auth: ~4,400 password guesses a second, no logging | Fixed (#10) |
+| 5 | Low | Idle connections never closed; memory climbs toward the cap | Fixed (#10) |
+| 6 | Low | One client can take all 64 tank streams | Fixed (#10) |
+| 7 | Low | Notifier follows redirects into the private network | Fixed (#10) |
+| 8 | Low | Labels unbounded and unsanitised (200 KB nickname, bidi spoofing) | Fixed (#10) |
+| 9 | Low | Supply chain: floating tags, unpinned actions, CI on a vulnerable Go | Fixed (#11) |
+| 10 | Info | CSP without `frame-ancestors`/`base-uri`/`form-action`; `/healthz` talks with auth on; log errors echoed | Fixed (#10) |
 
 ### 1. The socket proxy lets anything that reaches it read every container's files
 
@@ -109,7 +109,7 @@ a client type into the stdin of a container started with `-i`. On Docker
 29.1 I couldn't get input delivered even against the raw socket, so this
 part is **unproven**; the fix closes it anyway.
 
-*Fix (PR B).* Switch to `wollomatic/socket-proxy`, which allowlists by
+*Fix (#11).* Switch to `wollomatic/socket-proxy`, which allowlists by
 **method and path regex**, and only allow exactly what Tidepool calls:
 
 ```
@@ -146,7 +146,7 @@ can open the UI can read it on **Tidepool's own creature card** (Tidepool is
 in its own tank). Proven: `GET /api/fish/tidepool/logs` returned the secret.
 A Home Assistant webhook id is enough to trigger the automation.
 
-*Fix (PR A).* Errors name only scheme and host
+*Fix (#10).* Errors name only scheme and host
 (`posting to http://homeassistant.local:8123/…: connection refused`).
 Regression tests: `TestFailuresNeverLogTheWebhookPath`, `TestRedact`.
 
@@ -172,7 +172,7 @@ Times, container logs (if on) and rename creatures. CORS doesn't help: there
 is no cross-origin request. (I proved the server-side precondition. A full
 browser demo needs a public rebinding DNS service, which I didn't use.)
 
-*Fix (PR A).* Without basic auth, Tidepool answers only to IP addresses,
+*Fix (#10).* Without basic auth, Tidepool answers only to IP addresses,
 `localhost`, single-label names (`nas`), home-network suffixes (`.local`,
 `.lan`, `.home`, `.internal`, `.home.arpa`, `.localdomain`), the host of
 `TIDEPOOL_BASE_URL`, and anything in the new `TIDEPOOL_ALLOWED_HOSTS` (`*`
@@ -192,7 +192,7 @@ a second)**, no delay, nothing logged. The comparison also returned early on
 a length mismatch and checked the user name first (`||`), leaking timing
 (theoretical over a network; I didn't measure it).
 
-*Fix (PR A).* Both credentials are hashed and compared in constant time,
+*Fix (#10).* Both credentials are hashed and compared in constant time,
 without short-circuiting. A wrong password waits 750 ms before its 401, at
 most 4 wrong attempts wait at once, and while they're all waiting **every**
 attempt gets 429 without being checked, the right password included.
@@ -216,7 +216,7 @@ at about 11 KB each. 8,000 idle connections took an unlimited test instance
 from 22 MB to **109 MB**, and ~2,000 took the real stack (128 MB cap) to
 **103 MB of 128 MB**. Not much more would get it OOM-killed.
 
-*Fix (PR A).* `IdleTimeout: 90s`, `MaxHeaderBytes: 64 KB`, and at most 512
+*Fix (#10).* `IdleTimeout: 90s`, `MaxHeaderBytes: 64 KB`, and at most 512
 open connections (the rest wait for a free slot). The cap trades memory
 for availability: 512 connections kept busy can still lock others out, but
 can't crash Tidepool; a LAN attacker can always flood a home server's port
@@ -230,7 +230,7 @@ timeout expired; the UI stayed up. Test: `TestLimitListener`.
 one machine made every other browser (the wall tablet) get `503 too many
 open tank streams`. Proven with 64 `curl -N`.
 
-*Fix (PR A).* A per-client cap of 16 streams, under the global 64. Test:
+*Fix (#10).* A per-client cap of 16 streams, under the global 64. Test:
 `TestStreamCapPerClient`. Behind a reverse proxy every browser shares one
 address, so 16 tabs is the limit there, which is plenty for a home.
 
@@ -243,7 +243,7 @@ so it's a blind, read-only request into the Docker backend network. With
 the old proxy it could reach `/archive` and `/export`, though the body is
 never returned to the attacker.
 
-*Fix (PR A).* The webhook client never follows redirects; a redirect is
+*Fix (#10).* The webhook client never follows redirects; a redirect is
 reported as an error asking for the final URL. Test:
 `TestRedirectsAreNotFollowed`.
 
@@ -260,7 +260,7 @@ characters long. A nickname with U+202E (right-to-left override) and CR/LF
 showed up as `Plex‮gnp.exe` and carried raw newlines into the API, journal and
 notifications.
 
-*Fix (PR A).* `tank.CleanLabel`: control characters become spaces, bidi
+*Fix (#10).* `tank.CleanLabel`: control characters become spaces, bidi
 overrides and invisible marks are dropped, whitespace collapses, and it's cut
 to 40 characters (64 for compose project and service). Nicknames set from the
 UI go through the same cleaner. Tests: `TestCleanLabel`,
@@ -294,7 +294,7 @@ UI go through the same cleaner. Tests: `TestCleanLabel`,
   keeps secrets away from forks). The publish job only pushes on `push` to
   `main` or a `v*` tag.
 
-*Fix (PR B).* `toolchain go1.26.12` in `go.mod` so CI and local builds use
+*Fix (#11).* `toolchain go1.26.12` in `go.mod` so CI and local builds use
 the same patched Go as the image; a `govulncheck` CI job; actions pinned
 by commit SHA; base images and the proxy pinned by digest; Dependabot for
 Go modules, Actions and Docker.
@@ -377,5 +377,5 @@ Go modules, Actions and Docker.
    trusted: logs are where secrets live.
 4. For extra hosts, use the README's new proxy recipe with
    `-allowfrom=<Tidepool server IP>`, and bind the port to the LAN address.
-5. Pin a version (`TIDEPOOL_TAG=3.0.1`) rather than `latest` if you want
+5. Pin a version (`TIDEPOOL_TAG=3.0.2`) rather than `latest` if you want
    updates to happen only when you choose.
