@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/MattHbrook/Tidepool/internal/ask"
 	"github.com/MattHbrook/Tidepool/internal/bio"
 	"github.com/MattHbrook/Tidepool/internal/engine"
 	"github.com/MattHbrook/Tidepool/internal/keeper"
@@ -408,5 +410,31 @@ func TestTimes(t *testing.T) {
 	rec = do(t, h, "GET", "/times", "", nil)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "paper") {
 		t.Errorf("page: %d %s", rec.Code, rec.Body)
+	}
+}
+
+type askTank struct{ *fakeTank }
+
+func (askTank) Ask(_ context.Context, q string) (ask.Answer, error) {
+	return ask.Answer{Question: q, Intent: ask.IntentHelp, Text: "Ask me"}, nil
+}
+
+func TestAsk(t *testing.T) {
+	s, ft, _ := setup(t, "", "")
+	if rec := do(t, s.Handler(), "GET", "/api/ask?q=hi", "", nil); rec.Code != 404 {
+		t.Errorf("no ask tank: %d", rec.Code)
+	}
+	s.Tank = askTank{ft}
+	h := s.Handler()
+	rec := do(t, h, "GET", "/api/ask?q=is+plex+ok", "", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"question":"is plex ok"`) {
+		t.Errorf("ask: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, h, "GET", "/api/ask?q="+strings.Repeat("a", 201), "", nil); rec.Code != 400 {
+		t.Errorf("long question: %d", rec.Code)
+	}
+	// The limit counts characters, like the input's maxlength, not bytes.
+	if rec := do(t, h, "GET", "/api/ask?q="+url.QueryEscape(strings.Repeat("é", 150)), "", nil); rec.Code != 200 {
+		t.Errorf("150 accented characters: %d", rec.Code)
 	}
 }

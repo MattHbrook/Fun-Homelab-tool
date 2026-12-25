@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/MattHbrook/Tidepool/internal/ask"
 	"github.com/MattHbrook/Tidepool/internal/bio"
 	"github.com/MattHbrook/Tidepool/internal/docker"
 	"github.com/MattHbrook/Tidepool/internal/engine"
@@ -51,6 +52,11 @@ type ClinicTank interface {
 // BioTank is implemented by tanks that keep creature biographies.
 type BioTank interface {
 	Bio(ctx context.Context, key string) (bio.Bio, bool, error)
+}
+
+// AskTank is implemented by tanks that answer questions.
+type AskTank interface {
+	Ask(ctx context.Context, q string) (ask.Answer, error)
 }
 
 // TimesTank is implemented by tanks that write the Tidepool Times.
@@ -126,6 +132,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/fish/{key}/logs", s.logs)
 	mux.HandleFunc("GET /api/clinic", s.clinic)
 	mux.HandleFunc("GET /api/times", s.times)
+	mux.HandleFunc("GET /api/ask", s.ask)
 	static := s.static()
 	// The newspaper page; it loads its edition from /api/times.
 	mux.HandleFunc("GET /times", func(w http.ResponseWriter, r *http.Request) {
@@ -364,6 +371,26 @@ func (s *Server) fish(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// ask answers ?q= in plain English.
+func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
+	at, ok := s.Tank.(AskTank)
+	if !ok {
+		writeErr(w, http.StatusNotFound, "nobody here to ask")
+		return
+	}
+	q := r.URL.Query().Get("q")
+	if utf8.RuneCountInString(q) > ask.MaxQuestion {
+		writeErr(w, http.StatusBadRequest, "q: keep it under 200 characters")
+		return
+	}
+	a, err := at.Ask(r.Context(), q)
+	if err != nil {
+		s.fail(w, "answering", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
 }
 
 // times returns a day's edition of the Tidepool Times (?date=YYYY-MM-DD,

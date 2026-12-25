@@ -230,6 +230,22 @@ button { font: inherit; color: inherit; }
 .list-tools input { flex: 1; }
 .list-tools select { flex: none; }
 
+.ask-go {
+  flex: none; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line);
+  background: rgba(120, 200, 255, 0.18); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer;
+}
+.ask-go:hover { background: rgba(120, 200, 255, 0.28); }
+.ask-reply { margin: 4px 2px 10px; font-size: 15px; line-height: 1.45; }
+.ask-reply.thinking { color: var(--muted); font-style: italic; }
+.ask-said { color: var(--muted); font-size: 12px; margin: 2px 2px 4px; }
+.ask-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.ask-chips h3 { flex-basis: 100%; margin: 0 0 2px; }
+.ask-chips button {
+  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05); color: var(--ink);
+  border-radius: 999px; padding: 5px 11px; font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.ask-chips button:hover { background: rgba(255, 255, 255, 0.12); }
+
 .creature-list { list-style: none; margin: 0; padding: 0; }
 .creature-list li {
   display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 10px;

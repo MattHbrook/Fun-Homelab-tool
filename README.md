@@ -9,9 +9,23 @@ memory use, swim faster when CPU is high, turn green and sink when a healthcheck
 fails, and float belly-up when they crash. A journal tells you, in plain words,
 what happened while you were asleep.
 
-It's a glanceable wall-tablet toy that also works as a health view.
+It's a glanceable wall-tablet toy that also works as a health view. Since v3 it
+is also a **reef keeper**. A doctor fish diagnoses what's wrong and gives you
+the fix to copy. Every creature keeps a year-long biography and earns a
+personality. Every morning brings a newspaper about the tank. And you can ask
+the tank questions in plain words.
 
 ![Night reef](docs/screenshots/night-reef.jpg)
+
+### New in v3
+
+| Dr. Tidepool's clinic | Ask the tank |
+|---|---|
+| ![The clinic: diagnoses with evidence and a fix to copy, while the doctor fish visits its patients](docs/screenshots/clinic.jpg) | ![Asking "who restarted the most this week?" lights up the answer in the tank](docs/screenshots/ask.jpg) |
+| **A biography on every card** | **The Tidepool Times** |
+| ![Personality traits, lifetime totals and a 30-day chart, with birthday party hats in the tank](docs/screenshots/card-biography.jpg) | ![A daily newspaper of the tank: headline, overnight, the day, and the clinic](docs/screenshots/times.jpg) |
+
+### Since v1
 
 | Real Docker, real drama | Creature card + journal |
 |---|---|
@@ -38,6 +52,7 @@ the sand). The water turned murky because the tank's mood dropped.
 - [Home Assistant](#home-assistant)
 - [More than one Docker host](#more-than-one-docker-host)
 - [API](#api)
+- [Footprint](#footprint)
 - [Security](#security)
 - [Development](#development)
 - [Troubleshooting](#troubleshooting)
@@ -96,6 +111,15 @@ the sand). The water turned murky because the tank's mood dropped.
   party hat, sheds the odd puff of confetti and gets a journal line
   (`birthday`). Age counts from the first time Tidepool saw a container with
   that name, so a container recreated under the same name keeps its age.
+- **Ask the tank** (the speech-bubble button, or `A`): ask questions in plain
+  words. Try "what happened last night?", "who restarted the most this week?",
+  "who's using the most memory?", "who worked hardest yesterday?", "is plex ok?",
+  "when did sonarr last update?", "is anything wrong?" or "who's been here
+  longest?". The creatures in the answer light up in the tank, and tapping a
+  line opens that creature's card. Answers come from a small deterministic
+  parser over what Tidepool already records (the snapshot, the last month of
+  journal and daily rollups, and the clinic). There's no language model, and
+  nothing leaves the box.
 - **The Tidepool Times** (`/times`, or the newspaper button, or `T`): a daily
   paper written from the journal. It has a headline, the lead story, what
   happened overnight and during the day, notes from the clinic, comings and
@@ -133,8 +157,10 @@ the sand). The water turned murky because the tank's mood dropped.
 - **Works on phones**: panels become bottom sheets; add it to your home screen.
 - **Demo mode**: a simulated homelab with its own little dramas, for trying it
   without Docker access.
-- **Small and gentle**: an 11 MB Go binary in a ~20 MB distroless image (5 MB
-  compressed), about 12 MB of RAM, SQLite in a volume, read-only access to Docker through a socket proxy.
+- **Small and gentle**: an 11 MB Go binary in a ~20 MB distroless image (6 MB
+  compressed), about 15–25 MB of RAM, a fraction of a percent of one core, SQLite
+  in a volume, and read-only access to Docker through a socket proxy. Each
+  creature's history takes a few hundred bytes a day.
 
 ## Deploy
 
@@ -524,10 +550,32 @@ All JSON. Paths are relative, so it also works behind a reverse proxy sub-path.
 | `GET /api/clinic` | `{"enabled", "checkedAt", "diagnoses": [...]}`: every open diagnosis, worst first. Each has `key`, `code`, `severity`, `title`, `summary`, `evidence`, `advice`, `fix`, `fixNote`, `since`. |
 | `GET /api/fish/{name}/logs?tail=50` | Server-Sent Events: `line` (`{t, s, text}`), then `end` or `failed`. Only with `TIDEPOOL_LOGS=true`; at most 8 open at once. |
 | `PUT /api/fish/{name}/nickname` | Body `{"nickname":"..."}` (`application/json`, max 40 chars; empty resets). |
+| `GET /api/ask?q=…` | Answer a plain-English question (up to 200 characters): `text`, `lines`, `fish` (keys to highlight), `intent` and `suggest`. |
 | `GET /api/times?date=YYYY-MM-DD` | One day's edition of the Tidepool Times (default today): `headline`, `dek`, `lead`, `overnight`, `daytime`, `clinic`, `changes`, `birthdays`, `records`, `featured`, `clarity`. |
 | `GET /times` | The newspaper page. |
 | `GET /api/ha` | Home Assistant summary (above). |
 | `GET /api/about` | Version, non-secret settings, species list. |
+
+## Footprint
+
+These are measured on a Mac (arm64) with the 25-creature demo tank, v2.1.0
+against v3.0.0, with both running the same way. Each line was measured
+with the same method for both versions.
+
+| | v2.1.0 | v3.0.0 |
+|---|---|---|
+| Server RSS (native binary, steady) | ~22 MB | ~27 MB |
+| Container memory (`docker stats`, data in tmpfs so the database counts too) | ~14 MiB | ~22.5 MiB |
+| Server CPU, 5-minute average | ~0.05% of a core | ~0.1% of a core |
+| Database after start (demo; v3 backfills 36 h and 30 days of history) | 0.8 MB | 4.8 MB |
+| Renderer script time per drawn frame (median, 1280×800) | 4.1 ms | 4.2 ms |
+| Frame rate in kiosk mode | 60 fps, never idles | 30 fps, ~8 fps when idle |
+
+What the extra memory buys: the doctor's rules run every 2 minutes over data
+already in memory, the daily rollup runs once an hour, and water clarity is one
+row every 5 minutes. The new art (the doctor fish, badges and party hats) costs
+about nothing per frame. The frame cap and idle throttling, added with the v3 review fixes, mean a wall
+tablet does less work than it did on v2.1.0.
 
 ## Security
 
@@ -552,6 +600,13 @@ All JSON. Paths are relative, so it also works behind a reverse proxy sub-path.
   memory cap.
 - Tidepool is read-only towards Docker by design. It can't start, stop or change
   anything. The only thing you can write is a nickname.
+- The v3 features (the doctor, biographies, the Times and Ask) need **no new
+  access**. They read only what Tidepool already records. Two of them follow
+  existing switches. Dr. Tidepool quotes a failing healthcheck's output only
+  when `TIDEPOOL_LOGS=true`. The morning digest goes only to the
+  `TIDEPOOL_NOTIFY_URL` you set, and only if you set `TIDEPOOL_DIGEST`. Ask is
+  a local parser, so your questions never leave the box. `TIDEPOOL_DOCTOR=false`
+  turns the doctor off.
 - Optional basic auth. If you publish Tidepool through Cloudflare, put it behind
   Cloudflare Access or set `TIDEPOOL_AUTH_*`: container names and images are
   mildly sensitive.
