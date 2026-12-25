@@ -124,6 +124,7 @@ const tank = new Tank($('#tank'), {
   onSelect: key => openCard(key),
   onHover: () => {},
   onFeed: () => sound.plop(),
+  onDoctor: () => { if (state.tab !== 'clinic') openTab('clinic'); },
   onDecor: d => toast({ title: d.name, detail: `${d.state} · ${d.entity}`, severity: d.active ? 'good' : 'info', kind: 'decor' }),
 });
 tank.setLabels(state.labels);
@@ -555,6 +556,8 @@ async function renderClinic() {
     ds.map(d => noteFor(d, true)),
     el('p', { class: 'muted small' }, 'Dr. Tidepool reads what Tidepool already watches: memory limits, restart policies, healthchecks, ',
       'the journal and a day of samples. The doctor only suggests; nothing is changed for you.'),
+    el('p', { class: 'muted small' }, "Want to watch a checkup? Open any creature's card and press the stethoscope to call Dr. Tidepool over. ",
+      "In the tank, the doctor is the slim blue cleaner fish with a black stripe and a little head mirror; hover it to see what it's doing."),
   );
 }
 
@@ -966,6 +969,17 @@ function setRange(r) {
 }
 $$('.range-toggle button').forEach(b => b.addEventListener('click', () => setRange(b.dataset.range)));
 setRange(state.range);
+
+// house call: send the doctor to this creature now, sick or not
+$('#card-call-doctor').addEventListener('click', () => {
+  const f = state.byKey.get(state.selected);
+  if (!f) return;
+  const ok = tank.doctor.call(f.key);
+  toast(ok
+    ? { title: 'House call', detail: `Dr. Tidepool is on the way to ${f.nickname}.`, severity: 'info', kind: 'doctor' }
+    : { title: 'No house call', detail: `${f.nickname} isn't in the tank right now.`, severity: 'warn', kind: 'doctor' });
+  if (ok && window.innerWidth <= 720) closeCard(); // the sheet covers the tank on phones
+});
 
 // rename
 $('#card-rename').addEventListener('click', () => {
