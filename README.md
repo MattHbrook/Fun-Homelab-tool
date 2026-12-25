@@ -74,11 +74,22 @@ the sand). The water turned murky because the tank's mood dropped.
 - **Creature cards**: CPU, memory (with limit), network in/out, uptime, processes,
   age in the tank, incident and update counts, a 24-hour CPU/memory sparkline, the
   creature's own history, and a rename button.
+- **Dr. Tidepool** (on by default): a little cleaner wrasse that does the rounds
+  every two minutes and writes a plain-English note when something's wrong, with
+  the evidence and a fix you can copy. It spots creatures that ran out of
+  memory, sit near their memory limit, leak slowly, crash-loop, broke right
+  after an image update (with a rollback snippet), fail their healthcheck,
+  crashed with no restart policy, restart at the same time every night, work
+  overtime, or have napped for weeks. Diagnosed creatures wear a **+** badge and
+  the doctor swims over to visit them; the **Clinic** panel (`D`) lists every
+  open note, and each card gets a *Doctor's note*. Notes open and close in the
+  journal (`diagnosed`, `cured`; add them to `TIDEPOOL_NOTIFY_EVENTS` to be
+  told). It only reads what Tidepool already reads and never changes anything.
 - **Records**: Elder (longest uptime), Heavyweight, Zoomies, Chatterbox, Phoenix
   (most incidents), Fashionista (most image updates), Old-timer, Hatchling, plus a
   species census and a list of schools.
 - **Find**: search filters the list and dims every other creature in the tank.
-  Understands `is:sick`, `is:ghost`, `species:crab` (or a shape, `species:barracuda`), `project:immich`.
+  Understands `is:sick`, `is:ghost`, `is:patient`, `species:crab` (or a shape, `species:barracuda`), `project:immich`.
 - **Feeding**: tap open water to drop food. Nearby creatures come to eat. (Purely
   for fun. Nothing happens to your containers.)
 - **Kiosk mode** for a wall tablet: `http://nas:8765/?kiosk` hides the buttons,
@@ -231,6 +242,7 @@ Compose passes them to the container.
 | `TIDEPOOL_NOTIFY_COOLDOWN` | `15m` | Minimum gap between repeats for the same creature and kind. |
 | `TIDEPOOL_BASE_URL` | *(none)* | Public URL, used for click-through links in notifications. |
 | `TIDEPOOL_LOGS` | `false` | Show a live log tail (last 80 lines, then new ones) on creature cards. Read the security note first. |
+| `TIDEPOOL_DOCTOR` | `true` | Dr. Tidepool's diagnoses: the Clinic panel, notes on cards, the doctor fish. Healthcheck output is quoted in notes only when `TIDEPOOL_LOGS=true`. |
 | `TIDEPOOL_SEASONS` | `true` | Seasonal scenery: snow and a tree in December, fireworks at New Year, a pumpkin in late October, heart bubbles in mid-February. Follows the viewer's clock; preview with `?season=winter`. |
 | `TIDEPOOL_DEMO` | `false` | Simulated homelab, no Docker needed. Uses a separate database file. |
 | `TIDEPOOL_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
@@ -488,7 +500,8 @@ All JSON. Paths are relative, so it also works behind a reverse proxy sub-path.
 | `GET /api/tank` | Full snapshot: host, mood, counts, every creature with its stats. |
 | `GET /api/stream` | Server-Sent Events: `tank` (snapshot), `journal` (new entries), `ping` (every 20 s). |
 | `GET /api/journal?key=&severity=&before=&limit=` | Journal, newest first; `before` is an entry id for paging. |
-| `GET /api/fish/{name}?hours=24` | One creature plus up to 160 history points and its last 30 journal entries. |
+| `GET /api/fish/{name}?hours=24` | One creature plus up to 160 history points, its last 30 journal entries and its open `diagnoses`. |
+| `GET /api/clinic` | `{"enabled", "checkedAt", "diagnoses": [...]}`: every open diagnosis, worst first. Each has `key`, `code`, `severity`, `title`, `summary`, `evidence`, `advice`, `fix`, `fixNote`, `since`. |
 | `GET /api/fish/{name}/logs?tail=50` | Server-Sent Events: `line` (`{t, s, text}`), then `end` or `failed`. Only with `TIDEPOOL_LOGS=true`; at most 8 open at once. |
 | `PUT /api/fish/{name}/nickname` | Body `{"nickname":"..."}` (`application/json`, max 40 chars; empty resets). |
 | `GET /api/ha` | Home Assistant summary (above). |

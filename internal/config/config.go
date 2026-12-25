@@ -36,6 +36,7 @@ type Config struct {
 	BaseURL          string        // public URL, used in notification links
 	Seasons          bool          // seasonal decorations in the UI
 	Logs             bool          // show container logs on creature cards
+	Doctor           bool          // Dr. Tidepool's diagnoses
 	HAURL            string        // Home Assistant base URL
 	HAToken          string        // long-lived access token (secret)
 	HAPlayers        []string      // media_player ids or globs to follow; empty = all
@@ -169,6 +170,7 @@ func Load(get Getenv) (Config, error) {
 		BaseURL:          strings.TrimRight(str("TIDEPOOL_BASE_URL", ""), "/"),
 		Seasons:          boolean("TIDEPOOL_SEASONS", true),
 		Logs:             boolean("TIDEPOOL_LOGS", false),
+		Doctor:           boolean("TIDEPOOL_DOCTOR", true),
 		HAURL:            strings.TrimRight(str("TIDEPOOL_HA_URL", ""), "/"),
 		HAToken:          strings.TrimSpace(str("TIDEPOOL_HA_TOKEN", "")),
 		HAPlayers:        list("TIDEPOOL_HA_PLAYERS", ""),

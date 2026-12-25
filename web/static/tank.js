@@ -2,6 +2,7 @@
 import { drawCreature, RADIUS, palette } from './creatures.js';
 import { Seasonal } from './seasons.js';
 import { Decor } from './decor.js';
+import { Doctor, drawDiagBadge } from './doctor.js';
 
 const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -58,6 +59,7 @@ export class Tank {
     this.running = false;
     this.seasonal = new Seasonal(this);
     this.decor = new Decor(this);
+    this.doctor = new Doctor(this);
     this.zones = []; // [{host, label, up, mood}] when watching several Docker hosts
     this.music = null;      // {title, artist, player, bpm} while something plays
     this.musicLevel = 0;    // eases 0..1 so the dance fades in and out
@@ -243,7 +245,7 @@ export class Tank {
     const color = {
       hatched: '#fde68a', molted: '#f0abfc', reborn: '#a5f3fc', returned: '#bbf7d0', woke: '#fef08a',
       recovered: '#86efac', restarted: '#fbbf24', sick: '#a3e635', died: '#e2e8f0', overate: '#fca5a5',
-      frantic: '#f87171',
+      frantic: '#f87171', diagnosed: '#7dd3fc', cured: '#86efac',
     }[kind];
     if (kind === 'restarted' || kind === 'frantic') e.spin = 1;
     if (kind === 'molted' || kind === 'hatched' || kind === 'returned') e.born = this.t;
@@ -338,6 +340,7 @@ export class Tank {
   update(dt) {
     this.seasonal.update(dt);
     this.decor.update(dt);
+    this.doctor.update(dt);
     this.musicLevel += ((this.music ? 1 : 0) - this.musicLevel) * Math.min(1, dt * 0.8);
     if (this.musicLevel < 0.002) this.musicLevel = 0;
     const { W, H, floorY } = this;
@@ -764,6 +767,13 @@ export class Tank {
     ents.sort((a, b) => (a.y + a.u * 3) - (b.y + b.u * 3));
     const hl = this.highlight;
     for (const e of ents) this.drawEntity(ctx, e, hl);
+    this.doctor.draw(ctx);
+    for (const e of ents) {
+      const f = e.data;
+      if (!f.diag || e.leaving || (hl && !hl.has(e.key))) continue;
+      const r = (RADIUS[shapeOf(f)] || 1) * e.u;
+      drawDiagBadge(ctx, e.x + r * 0.75, e.y - r * 0.95, f.diagSev, this.t);
+    }
 
     this.drawBubbles(ctx);
     this.seasonal.drawFront(ctx);

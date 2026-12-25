@@ -38,6 +38,10 @@
       <button class="icon-btn" data-tab="creatures" title="Creatures (C)" aria-label="Creatures">
         <svg viewBox="0 0 24 24"><path d="M3 12c3-5 9-6 13-3l5-3v12l-5-3c-4 3-10 2-13-3z"/><circle cx="8" cy="11" r="1"/></svg>
       </button>
+      <button class="icon-btn" data-tab="clinic" title="Clinic (D)" aria-label="Clinic">
+        <svg viewBox="0 0 24 24"><path d="M6 3v6a4 4 0 0 0 8 0V3"/><path d="M10 13v2a5 5 0 0 0 10 0v-2"/><circle cx="20" cy="11" r="2"/></svg>
+        <span class="badge warn" id="clinic-badge" hidden></span>
+      </button>
       <button class="icon-btn" data-tab="records" title="Records (R)" aria-label="Records">
         <svg viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 6h3a3 3 0 0 1-3 4M7 6H4a3 3 0 0 0 3 4"/></svg>
       </button>
@@ -73,6 +77,7 @@
       <div class="tabs" role="tablist">
         <button role="tab" data-tab="journal">Journal</button>
         <button role="tab" data-tab="creatures">Creatures</button>
+        <button role="tab" data-tab="clinic">Clinic</button>
         <button role="tab" data-tab="records">Records</button>
         <button role="tab" data-tab="guide">Guide</button>
       </div>
@@ -104,6 +109,7 @@
         </div>
         <ul class="creature-list" id="creature-list"></ul>
       </div>
+      <div class="pane" data-pane="clinic" id="clinic"></div>
       <div class="pane" data-pane="records" id="records"></div>
       <div class="pane" data-pane="guide" id="guide"></div>
     </div>
@@ -131,6 +137,7 @@
       </div>
     </div>
     <p class="condition-line" id="card-condition"></p>
+    <div class="doctor-notes" id="card-doctor" hidden></div>
     <dl class="stats" id="card-stats"></dl>
     <div class="spark-wrap">
       <div class="spark-legend"><span class="cpu">CPU</span><span class="mem">Memory</span><span class="muted" id="spark-range">last 24 h</span></div>

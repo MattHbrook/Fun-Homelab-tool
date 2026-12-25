@@ -62,6 +62,13 @@ CREATE TABLE IF NOT EXISTS samples (
 	PRIMARY KEY (key, ts)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS samples_ts ON samples(ts);
+CREATE TABLE IF NOT EXISTS diagnoses (
+	key   TEXT NOT NULL,
+	code  TEXT NOT NULL,
+	since INTEGER NOT NULL,
+	body  TEXT NOT NULL,
+	PRIMARY KEY (key, code)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS meta (
 	k TEXT PRIMARY KEY,
 	v TEXT NOT NULL
@@ -268,16 +275,20 @@ func (s *Store) Journal(ctx context.Context, q JournalQuery) ([]tank.Entry, erro
 	return out, rows.Err()
 }
 
+// notMood lists journal kinds that don't cloud the water: the doctor's notes
+// repeat trouble the tank has already counted.
+const notMood = `('diagnosed','cured','birthday')`
+
 // CountSince counts journal entries of a severity since t.
 func (s *Store) CountSince(ctx context.Context, severity string, t time.Time) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM journal WHERE severity=? AND ts>=?`, severity, unix(t)).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM journal WHERE severity=? AND ts>=? AND kind NOT IN `+notMood, severity, unix(t)).Scan(&n)
 	return n, err
 }
 
 // CountSinceByKey counts journal entries of a severity since t, per creature key.
 func (s *Store) CountSinceByKey(ctx context.Context, severity string, t time.Time) (map[string]int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT key, COUNT(*) FROM journal WHERE severity=? AND ts>=? GROUP BY key`, severity, unix(t))
+	rows, err := s.db.QueryContext(ctx, `SELECT key, COUNT(*) FROM journal WHERE severity=? AND ts>=? AND kind NOT IN `+notMood+` GROUP BY key`, severity, unix(t))
 	if err != nil {
 		return nil, err
 	}
@@ -369,4 +380,122 @@ func (s *Store) Meta(ctx context.Context, k string) (string, error) {
 func (s *Store) SetMeta(ctx context.Context, k, v string) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO meta (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, k, v)
 	return err
+}
+
+// SamplesSince returns every creature's per-minute points since t, oldest first.
+func (s *Store) SamplesSince(ctx context.Context, since time.Time) (map[string][]Sample, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key,ts,cpu,mem FROM samples WHERE ts>=? ORDER BY key, ts`, unix(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]Sample{}
+	for rows.Next() {
+		var k string
+		var ts, mem int64
+		var p Sample
+		if err := rows.Scan(&k, &ts, &p.CPU, &mem); err != nil {
+			return nil, err
+		}
+		p.Time, p.Mem = fromUnix(ts), uint64(mem)
+		out[k] = append(out[k], p)
+	}
+	return out, rows.Err()
+}
+
+// Buckets returns every creature's samples since t grouped into buckets of
+// the given size: CPU is the bucket's average, Mem its peak. Each point is
+// stamped with the end of its bucket.
+func (s *Store) Buckets(ctx context.Context, since time.Time, size time.Duration) (map[string][]Sample, error) {
+	ms := size.Milliseconds()
+	if ms <= 0 {
+		ms = 1
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT key, ts/? AS b, AVG(cpu), MAX(mem) FROM samples WHERE ts>=?
+		GROUP BY key, b ORDER BY key, b`, ms, unix(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]Sample{}
+	for rows.Next() {
+		var k string
+		var b, mem int64
+		var p Sample
+		if err := rows.Scan(&k, &b, &p.CPU, &mem); err != nil {
+			return nil, err
+		}
+		p.Time, p.Mem = fromUnix((b+1)*ms), uint64(mem)
+		out[k] = append(out[k], p)
+	}
+	return out, rows.Err()
+}
+
+// JournalSince returns all entries since t, newest first, at most limit.
+func (s *Store) JournalSince(ctx context.Context, since time.Time, limit int) ([]tank.Entry, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,ts,key,nickname,species,kind,severity,title,detail FROM journal
+		WHERE ts>=? ORDER BY id DESC LIMIT ?`, unix(since), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []tank.Entry{}
+	for rows.Next() {
+		var e tank.Entry
+		var ts int64
+		if err := rows.Scan(&e.ID, &ts, &e.Key, &e.Nickname, &e.Species, &e.Kind, &e.Severity, &e.Title, &e.Detail); err != nil {
+			return nil, err
+		}
+		e.Time = fromUnix(ts)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// StoredDiagnosis is an open diagnosis as persisted: the body is the
+// keeper's JSON, opaque to the store.
+type StoredDiagnosis struct {
+	Key, Code string
+	Since     time.Time
+	Body      []byte
+}
+
+// LoadDiagnoses returns the open diagnoses remembered from last time.
+func (s *Store) LoadDiagnoses(ctx context.Context) ([]StoredDiagnosis, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key,code,since,body FROM diagnoses`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []StoredDiagnosis
+	for rows.Next() {
+		var d StoredDiagnosis
+		var since int64
+		var body string
+		if err := rows.Scan(&d.Key, &d.Code, &since, &body); err != nil {
+			return nil, err
+		}
+		d.Since, d.Body = fromUnix(since), []byte(body)
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// ReplaceDiagnoses stores exactly this set of open diagnoses.
+func (s *Store) ReplaceDiagnoses(ctx context.Context, ds []StoredDiagnosis) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM diagnoses`); err != nil {
+		return err
+	}
+	for _, d := range ds {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO diagnoses (key,code,since,body) VALUES (?,?,?,?)`,
+			d.Key, d.Code, unix(d.Since), string(d.Body)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/MattHbrook/Tidepool/internal/engine"
+	"github.com/MattHbrook/Tidepool/internal/keeper"
 	"github.com/MattHbrook/Tidepool/internal/store"
 	"github.com/MattHbrook/Tidepool/internal/tank"
 )
@@ -289,5 +290,56 @@ func TestSnapshotJSONShared(t *testing.T) {
 	c, _ := s.snapshotJSON(&other)
 	if !strings.Contains(string(c), "Other") {
 		t.Error("a new snapshot must be marshalled again")
+	}
+}
+
+type clinicTank struct {
+	*fakeTank
+	diags []keeper.Diagnosis
+}
+
+func (c *clinicTank) Clinic() []keeper.Diagnosis { return c.diags }
+func (c *clinicTank) Diagnoses(key string) []keeper.Diagnosis {
+	out := []keeper.Diagnosis{}
+	for _, d := range c.diags {
+		if d.Key == key {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+func (c *clinicTank) DoctorCheckedAt() time.Time { return time.Unix(1700000000, 0) }
+
+func TestClinic(t *testing.T) {
+	s, ft, _ := setup(t, "", "")
+	// A tank without a doctor still answers.
+	rec := do(t, s.Handler(), "GET", "/api/clinic", "", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"enabled":false`) {
+		t.Fatalf("no doctor: %d %s", rec.Code, rec.Body)
+	}
+	s.Tank = &clinicTank{fakeTank: ft, diags: []keeper.Diagnosis{
+		{Key: "db", Nickname: "db", Code: "oom", Severity: "bad", Title: "Ran out of memory"},
+	}}
+	rec = do(t, s.Handler(), "GET", "/api/clinic", "", nil)
+	var got struct {
+		Enabled   bool
+		CheckedAt *time.Time
+		Diagnoses []keeper.Diagnosis
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || !got.Enabled || got.CheckedAt == nil || len(got.Diagnoses) != 1 {
+		t.Fatalf("clinic: %v %s", err, rec.Body)
+	}
+	rec = do(t, s.Handler(), "GET", "/api/fish/db", "", nil)
+	if !strings.Contains(rec.Body.String(), `"diagnoses":[{"key":"db"`) {
+		t.Errorf("fish without its note: %s", rec.Body)
+	}
+	rec = do(t, s.Handler(), "GET", "/api/fish/plex", "", nil)
+	if !strings.Contains(rec.Body.String(), `"diagnoses":[]`) {
+		t.Errorf("healthy fish: %s", rec.Body)
+	}
+	s.NoDoctor = true
+	rec = do(t, s.Handler(), "GET", "/api/clinic", "", nil)
+	if !strings.Contains(rec.Body.String(), `"enabled":false`) {
+		t.Errorf("doctor off: %s", rec.Body)
 	}
 }

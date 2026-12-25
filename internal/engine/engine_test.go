@@ -398,3 +398,69 @@ func TestEngineRestartWithoutEvent(t *testing.T) {
 		t.Fatalf("journal: %v", got)
 	}
 }
+
+func TestDoctorRounds(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "t.db")
+	f := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}}
+	var dead docker.Inspect
+	dead.ID = "1"
+	dead.State.Status = "exited"
+	dead.State.ExitCode = 1
+	dead.State.FinishedAt = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+	dead.HostConfig.RestartPolicy.Name = "no"
+	f.inspects["1"] = dead
+	f.set(ctr("1", "wiki", "exited", "Exited (1) 1 hour ago"), ctr("2", "plex", "running", "Up 2 hours"))
+	e, st := newEngine(t, path, f, Config{ShowStopped: true})
+	e.refresh(ctx, nil)
+	e.Rounds(ctx)
+
+	clinic := e.Clinic()
+	if len(clinic) != 1 || clinic[0].Code != "norestart" || clinic[0].Key != "wiki" {
+		t.Fatalf("clinic: %+v", clinic)
+	}
+	if w, _ := e.Fish("wiki"); w.Diag != "norestart" || w.DiagSev != "warn" {
+		t.Errorf("fish not marked: %+v", w)
+	}
+	if got := journalKinds(t, st); got[len(got)-1] != "diagnosed:wiki" {
+		t.Fatalf("journal: %v", got)
+	}
+	// Doctor's notes don't cloud the water twice.
+	if n, _ := st.CountSince(ctx, "warn", time.Now().Add(-time.Hour)); n != 0 {
+		t.Errorf("diagnosed entries counted toward mood: %d", n)
+	}
+
+	// A second round with nothing new journals nothing.
+	e.Rounds(ctx)
+	if got := journalKinds(t, st); len(got) != 2 {
+		t.Fatalf("repeat round journaled: %v", got)
+	}
+
+	// Restarting Tidepool remembers the diagnosis instead of re-announcing it.
+	e2, _ := newEngine(t, path, f, Config{ShowStopped: true})
+	e2.loadDiagnoses(ctx)
+	e2.refresh(ctx, nil)
+	e2.Rounds(ctx)
+	if got := journalKinds(t, st); len(got) != 2 {
+		t.Fatalf("restart re-announced: %v", got)
+	}
+
+	// Fixed: it takes two clean rounds to sign the bill of health.
+	f.mu.Lock()
+	f.inspects["1"] = docker.Inspect{ID: "1"}
+	f.mu.Unlock()
+	f.set(ctr("1", "wiki", "running", "Up 1 second"), ctr("2", "plex", "running", "Up 2 hours"))
+	e2.refresh(ctx, nil)
+	e2.Rounds(ctx)
+	if len(e2.Clinic()) != 1 {
+		t.Fatal("cured after one clean round")
+	}
+	e2.Rounds(ctx)
+	if len(e2.Clinic()) != 0 {
+		t.Fatalf("still open: %+v", e2.Clinic())
+	}
+	got := journalKinds(t, st)
+	if got[len(got)-1] != "cured:wiki" {
+		t.Fatalf("journal: %v", got)
+	}
+}

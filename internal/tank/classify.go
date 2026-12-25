@@ -222,8 +222,8 @@ var epithets = []string{
 func Nickname(name string) string {
 	h := hash32("nick:" + name)
 	pretty := PrettyName(name)
-	if h%2 == 0 {
-		return titles[(h>>1)%uint32(len(titles))] + " " + pretty
+	if t := titles[(h>>1)%uint32(len(titles))]; h%2 == 0 && !strings.HasPrefix(pretty, t+" ") {
+		return t + " " + pretty // not "Old Old Wiki"
 	}
 	return pretty + " " + epithets[(h>>1)%uint32(len(epithets))]
 }

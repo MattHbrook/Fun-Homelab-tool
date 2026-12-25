@@ -29,6 +29,28 @@ type box struct {
 	rx, tx    uint64
 	until     time.Time // when a temporary condition ends
 	lastStat  time.Time
+	limitMB   float64 // configured memory limit; 0 = none
+	leakMBh   float64 // memory growth per hour of uptime (a slow leak)
+	policy    string  // restart policy
+	healthOut string  // last healthcheck output
+	finished  time.Time
+}
+
+// healthFailures are realistic outputs of failing healthchecks.
+var healthFailures = []string{
+	"curl: (7) Failed to connect to localhost port 2283 after 0 ms: Connection refused",
+	"wget: server returned error: HTTP/1.1 503 Service Unavailable",
+	"Health check exceeded timeout (30s)",
+	"OCI runtime exec failed: exec failed: unable to start container process: exec: \"curl\": executable file not found in $PATH",
+}
+
+// limits gives a few creatures memory limits, and one a slow leak, so the
+// doctor has something to say in demo mode.
+var limits = map[string]struct{ limitMB, leakMBh float64 }{
+	"immich_machine_learning": {2048, 14},
+	"plex":                    {2048, 0},
+	"homeassistant":           {1024, 0},
+	"recipes":                 {192, 0}, // sits just over 90%: tight
 }
 
 // Source implements docker.Source with simulated containers.
@@ -113,8 +135,21 @@ func New(seed uint64, tick time.Duration) *Source {
 		if sp.health {
 			b.health = "healthy"
 		}
-		if sp.name == "old-wiki" {
+		b.policy = "unless-stopped"
+		if l, ok := limits[sp.name]; ok {
+			b.limitMB, b.leakMBh = l.limitMB, l.leakMBh
+		}
+		switch sp.name {
+		case "old-wiki":
 			b.exitCode = 1
+			b.policy = "no"
+			b.finished = now.Add(-41 * 24 * time.Hour)
+		case "nightly-backup":
+			b.policy = "no"
+			b.finished = now.Add(-5 * time.Hour)
+		case "immich_machine_learning":
+			// Long enough ago for the leak to show.
+			b.startedAt = now.Add(-30 * time.Hour)
 		}
 		s.boxes = append(s.boxes, b)
 	}
@@ -200,7 +235,8 @@ func (s *Source) step() {
 	// Pick a running, non-busy victim.
 	var cands []*box
 	for _, b := range s.boxes {
-		if b.c.State == "running" && b.until.IsZero() {
+		// The leaker keeps leaking: a restart would hide the story.
+		if b.c.State == "running" && b.until.IsZero() && b.leakMBh == 0 {
 			cands = append(cands, b)
 		}
 	}
@@ -211,6 +247,7 @@ func (s *Source) step() {
 	switch r := s.rng.Float64(); {
 	case r < 0.25 && b.health != "":
 		b.health = "unhealthy"
+		b.healthOut = healthFailures[s.rng.IntN(len(healthFailures))]
 		b.until = now.Add(time.Duration(20+s.rng.IntN(40)) * time.Second)
 		s.emit(b, "health_status: unhealthy")
 	case r < 0.45:
@@ -231,6 +268,7 @@ func (s *Source) step() {
 		b.c.State = "exited"
 		b.exitCode = 137
 		b.oom = s.rng.IntN(2) == 0
+		b.finished = now
 		b.until = now.Add(time.Duration(15+s.rng.IntN(30)) * time.Second)
 		s.emit(b, "die")
 	case r < 0.8:
@@ -264,7 +302,11 @@ func (b *box) status(now time.Time) string {
 		}
 		return up
 	case "exited":
-		return fmt.Sprintf("Exited (%d) %s ago", b.exitCode, humanDur(time.Hour))
+		ago := time.Hour
+		if !b.finished.IsZero() {
+			ago = now.Sub(b.finished)
+		}
+		return fmt.Sprintf("Exited (%d) %s ago", b.exitCode, humanDur(ago))
 	case "restarting":
 		return fmt.Sprintf("Restarting (%d) 1 second ago", b.exitCode)
 	}
@@ -323,11 +365,19 @@ func (s *Source) Inspect(_ context.Context, id string) (docker.Inspect, error) {
 	in.State.ExitCode = b.exitCode
 	in.State.OOMKilled = b.oom
 	in.State.StartedAt = b.startedAt.UTC().Format(time.RFC3339Nano)
+	if !b.finished.IsZero() {
+		in.State.FinishedAt = b.finished.UTC().Format(time.RFC3339Nano)
+	}
+	in.HostConfig.Memory = int64(b.limitMB * 1024 * 1024)
+	in.HostConfig.RestartPolicy.Name = b.policy
 	if b.health != "" {
-		in.State.Health = &struct {
-			Status        string `json:"Status"`
-			FailingStreak int    `json:"FailingStreak"`
-		}{Status: b.health}
+		in.State.Health = &docker.Health{Status: b.health}
+		out := "OK"
+		if b.health == "unhealthy" {
+			out = b.healthOut
+			in.State.Health.FailingStreak = 3
+		}
+		in.State.Health.Log = []docker.HealthRun{{ExitCode: map[bool]int{true: 1, false: 0}[b.health == "unhealthy"], Output: out}}
 	}
 	return in, nil
 }
@@ -356,7 +406,11 @@ func (s *Source) Stats(_ context.Context, id string) (docker.Stats, error) {
 	b.lastStat = now
 	sys := uint64(now.UnixNano()) * ncpu
 	b.cpuTotal += uint64(cpu / 100 * float64(dt))
-	mem := b.baseMem * (0.92 + 0.08*math.Sin(t/30+phase)) * 1024 * 1024
+	memMB := b.baseMem*(0.92+0.08*math.Sin(t/30+phase)) + b.leakMBh*now.Sub(b.startedAt).Hours()
+	if b.limitMB > 0 {
+		memMB = math.Min(memMB, b.limitMB*0.97)
+	}
+	mem := memMB * 1024 * 1024
 	b.rx += uint64((b.baseCPU + 1) * 9000 * (0.5 + s.rng.Float64()))
 	b.tx += uint64((b.baseCPU + 1) * 4000 * (0.5 + s.rng.Float64()))
 
@@ -367,6 +421,9 @@ func (s *Source) Stats(_ context.Context, id string) (docker.Stats, error) {
 	st.CPUStats.OnlineCPUs = ncpu
 	st.MemoryStats.Usage = uint64(mem)
 	st.MemoryStats.Limit = 16 << 30
+	if b.limitMB > 0 {
+		st.MemoryStats.Limit = uint64(b.limitMB * 1024 * 1024)
+	}
 	st.PidsStats.Current = uint64(5 + len(b.c.Image)%40)
 	st.Networks = map[string]struct {
 		RxBytes uint64 `json:"rx_bytes"`

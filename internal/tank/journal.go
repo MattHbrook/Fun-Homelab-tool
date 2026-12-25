@@ -3,6 +3,7 @@ package tank
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -147,7 +148,7 @@ func Diff(prev map[string]Memory, cur []Observation, now time.Time, bootstrap bo
 			if p.ImageID != "" && o.ImageID != "" && p.ImageID != o.ImageID {
 				add(o, nick, species, KindMolted, SevGood,
 					nick+" molted into shiny new scales",
-					"Image updated: "+o.Image)
+					fmt.Sprintf("Image updated: %s (%s → %s)", o.Image, ShortImageID(p.ImageID), ShortImageID(o.ImageID)))
 			} else {
 				add(o, nick, species, KindReborn, SevInfo,
 					nick+" was reborn", "Container recreated from the same image")
@@ -301,4 +302,23 @@ func MoodOf(fish []Fish, recentBad, recentWarn int) Mood {
 		m.Label, m.Color = "Stormy", "#f87171"
 	}
 	return m
+}
+
+// ShortImageID shortens "sha256:0123456789ab..." to "0123456789ab".
+func ShortImageID(id string) string {
+	id = strings.TrimPrefix(id, "sha256:")
+	if len(id) > 12 {
+		id = id[:12]
+	}
+	return id
+}
+
+// MoltedFrom reads the previous image ID back out of a molt entry's detail.
+func MoltedFrom(detail string) string {
+	i := strings.LastIndex(detail, "(")
+	j := strings.Index(detail[max(i, 0):], " → ")
+	if i < 0 || j < 0 {
+		return ""
+	}
+	return detail[i+1 : i+j]
 }

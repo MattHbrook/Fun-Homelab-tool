@@ -49,6 +49,14 @@ type Fish struct {
 	Restarts  int       `json:"restarts"`
 	Molts     int       `json:"molts"` // image updates observed
 
+	MemCap        uint64    `json:"memCap,omitempty"`        // configured memory limit (0 = none)
+	RestartPolicy string    `json:"restartPolicy,omitempty"` // no, always, unless-stopped, on-failure
+	FinishedAt    time.Time `json:"finishedAt,omitzero"`     // when it last stopped
+	DockerRestart int       `json:"dockerRestarts,omitempty"`
+	HealthOutput  string    `json:"-"`                 // last healthcheck output; only the doctor sees it
+	Diag          string    `json:"diag,omitempty"`    // worst open diagnosis code
+	DiagSev       string    `json:"diagSev,omitempty"` // its severity
+
 	CPU      float64 `json:"cpu"`      // percent of one core
 	MemBytes uint64  `json:"memBytes"` // working set
 	MemLimit uint64  `json:"memLimit"`
@@ -72,6 +80,11 @@ type Observation struct {
 	OOMKilled bool
 	StartedAt time.Time
 	Restarts  int // docker's RestartCount for this container instance
+
+	MemCap        uint64
+	RestartPolicy string
+	FinishedAt    time.Time
+	HealthOutput  string
 
 	CPU      float64
 	MemBytes uint64
@@ -179,12 +192,18 @@ func Derive(o Observation, nickname string, firstSeen time.Time, restarts, molts
 		FirstSeen: firstSeen,
 		Restarts:  restarts,
 		Molts:     molts,
-		CPU:       round2(o.CPU),
-		MemBytes:  o.MemBytes,
-		MemLimit:  o.MemLimit,
-		NetRx:     math.Round(o.NetRx),
-		NetTx:     math.Round(o.NetTx),
-		Pids:      o.Pids,
+
+		MemCap:        o.MemCap,
+		RestartPolicy: o.RestartPolicy,
+		FinishedAt:    o.FinishedAt,
+		DockerRestart: o.Restarts,
+		HealthOutput:  o.HealthOutput,
+		CPU:           round2(o.CPU),
+		MemBytes:      o.MemBytes,
+		MemLimit:      o.MemLimit,
+		NetRx:         math.Round(o.NetRx),
+		NetTx:         math.Round(o.NetTx),
+		Pids:          o.Pids,
 	}
 	if o.State == "running" {
 		f.Size = round2(SizeFor(o.MemBytes))

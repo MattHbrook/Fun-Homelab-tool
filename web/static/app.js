@@ -3,6 +3,7 @@ import { Tank, fmtBytes } from './tank.js';
 import { drawCreature, speciesBadge } from './creatures.js';
 import { seasonFor, SEASONS, SEASON_TEXT } from './seasons.js';
 import { Ambience } from './sound.js';
+import { Doctor } from './doctor.js';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -47,6 +48,12 @@ const COND_TEXT = {
   frozen: 'Paused: frozen in a block of ice.',
   sleeping: 'Stopped cleanly: napping on the sand.',
   ghost: 'Crashed or killed: floating belly-up near the surface.',
+};
+// Short names for Dr. Tidepool's diagnosis codes (internal/keeper).
+const DIAG_TEXT = {
+  oom: 'out of memory', tight: 'tight on memory', leak: 'memory leak', crashloop: 'crash loop',
+  molt: 'broke after update', unhealthy: 'failing healthcheck', norestart: 'no restart policy',
+  ritual: 'daily ritual', overtime: 'working overtime', nap: 'long nap',
 };
 const COND_ORDER = ['frantic', 'sick', 'ghost', 'busy', 'hatching', 'frozen', 'thriving', 'sleeping'];
 
@@ -182,6 +189,17 @@ function applySnapshot(snap) {
 
   renderCensus();
   renderBanner();
+  const diagSig = snap.fish.filter(f => f.diag).map(f => `${f.key}:${f.diag}`).join(',');
+  const patients = snap.fish.filter(f => f.diag);
+  const cb = $('#clinic-badge');
+  cb.hidden = !patients.length;
+  cb.textContent = patients.length > 9 ? '9+' : patients.length;
+  cb.className = 'badge ' + (patients.some(f => f.diagSev === 'bad') ? '' : 'warn');
+  if (diagSig !== state.diagSig) {
+    state.diagSig = diagSig;
+    if (state.tab === 'clinic') renderClinic();
+    if (state.selected) loadDetail(state.selected);
+  }
   if (state.tab === 'creatures') renderCreatures();
   if (state.tab === 'records') renderRecords();
   if (state.selected) updateCard();
@@ -299,6 +317,7 @@ function openTab(tab) {
   if (tab === 'journal') { state.unseenBad = 0; updateJournalBadge(); renderJournal(); }
   if (tab === 'creatures') { renderCreatures(); if (window.innerWidth > 720) setTimeout(() => $('#search').focus(), 50); }
   if (tab === 'records') renderRecords();
+  if (tab === 'clinic') renderClinic();
   if (tab === 'guide') renderGuide();
   if (window.innerWidth <= 720) closeCard();
 }
@@ -378,6 +397,7 @@ function matches(f, q) {
     if (term.startsWith('is:')) {
       const c = term.slice(3);
       if (c === 'running') return f.state === 'running';
+      if (c === 'patient' || c === 'diagnosed') return !!f.diag;
       return f.condition === c;
     }
     if (term.startsWith('species:')) return f.species === term.slice(8) || f.variant === term.slice(8);
@@ -404,7 +424,7 @@ function renderCreatures() {
   tank.setHighlight(q ? new Set(list.map(f => f.key)) : null);
   // Snapshots arrive every few seconds; only touch the DOM when what the list
   // shows has changed, and keep keyboard focus on the same creature.
-  const sig = list.map(f => `${f.key}|${f.nickname}|${f.condition}|${f.variant}|${f.hue}|${f.state === 'running' ? pct(f.cpu) + fmtBytes(f.memBytes) : f.status}`).join('\n');
+  const sig = list.map(f => `${f.key}|${f.nickname}|${f.condition}|${f.variant}|${f.hue}|${f.diag || ''}|${f.state === 'running' ? pct(f.cpu) + fmtBytes(f.memBytes) : f.status}`).join('\n');
   if (sig === state.listSig) return;
   state.listSig = sig;
   const focused = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.key;
@@ -412,7 +432,8 @@ function renderCreatures() {
     badge(f),
     el('div', { class: 'who' }, el('b', { text: f.nickname }), el('span', { text: `${f.name} · ${ROLE[f.species]}` })),
     el('div', { class: 'nums' },
-      el('span', { class: `pill ${f.condition}`, text: f.condition }), el('br'),
+      el('span', { class: `pill ${f.condition}`, text: f.condition }),
+      f.diag ? el('span', { class: `pill diag ${f.diagSev}`, text: '+ ' + (DIAG_TEXT[f.diag] || f.diag), title: "Dr. Tidepool's diagnosis" }) : null, el('br'),
       f.state === 'running' ? `${pct(f.cpu)} · ${fmtBytes(f.memBytes)}` : f.status.replace(/ ago$/, ''))));
   if (!rows.length) rows.push(el('li', { class: 'empty muted', text: 'No creatures match.' }));
   put($('#creature-list'), ...rows);
@@ -420,6 +441,83 @@ function renderCreatures() {
 }
 $('#search').addEventListener('input', renderCreatures);
 $('#sort').addEventListener('change', renderCreatures);
+
+// ---------- Dr. Tidepool ----------
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Plain http on a LAN has no clipboard API: fall back to a selection.
+    const ta = el('textarea', { style: 'position:fixed;opacity:0' });
+    ta.value = text;
+    document.body.append(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch { /* nothing more to try */ }
+    ta.remove();
+  }
+  btn.textContent = 'Copied';
+  setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+}
+
+/** One diagnosis as a note. withWho adds the patient's name (for the Clinic). */
+function noteFor(d, withWho) {
+  const fix = d.fix ? el('div', { class: 'fix' },
+    el('pre', { class: 'snippet', text: d.fix }),
+    el('button', { class: 'copy', type: 'button', onclick: ev => { ev.stopPropagation(); copyText(d.fix, ev.currentTarget); } }, 'Copy'),
+    d.fixNote ? el('small', { text: d.fixNote }) : null) : null;
+  return el('article', { class: `note ${d.severity}` },
+    el('div', { class: 'note-head' },
+      el('i', { class: `sev ${d.severity}` }),
+      withWho
+        ? el('div', { class: 'what' }, el('b', { class: 'who', text: d.nickname, onclick: () => openCard(d.key), title: 'Open its card' }), el('span', { text: d.title }))
+        : el('b', { text: d.title }),
+      d.since ? el('time', { datetime: d.since, title: new Date(d.since).toLocaleString(), text: ago(d.since) }) : null),
+    el('p', { text: d.summary }),
+    d.evidence && d.evidence.length ? el('ul', { class: 'evidence' }, d.evidence.map(x => el('li', { text: x }))) : null,
+    d.advice ? el('p', { class: 'advice', text: d.advice }) : null,
+    fix);
+}
+
+let clinicSeq = 0;
+async function renderClinic() {
+  const seq = ++clinicSeq;
+  let data;
+  try {
+    const res = await fetch('api/clinic');
+    if (!res.ok) return;
+    data = await res.json();
+  } catch { return; }
+  if (seq !== clinicSeq) return; // a newer render is on its way
+  const pane = $('#clinic');
+  if (!data.enabled) {
+    put(pane, el('h3', { text: 'Clinic' }),
+      el('p', { class: 'muted' }, "Dr. Tidepool is off duty. Remove ", el('code', { text: 'TIDEPOOL_DOCTOR=false' }), ' to bring them back.'));
+    return;
+  }
+  const ds = data.diagnoses || [];
+  const doc = el('canvas', { class: 'doc', width: 88, height: 56 });
+  drawDoctorPortrait(doc);
+  const rounds = data.checkedAt ? `Last rounds ${ago(data.checkedAt)}.`
+    : ds.length ? 'Notes kept from before Tidepool restarted; rounds resume in a moment.' : 'First rounds start a few seconds after Tidepool does.';
+  const bad = ds.filter(d => d.severity === 'bad').length;
+  const verdict = !ds.length ? 'Everyone has a clean bill of health.'
+    : `${ds.length} open ${ds.length === 1 ? 'diagnosis' : 'diagnoses'}${bad ? `, ${bad} needing attention` : ''}.`;
+  put(pane,
+    el('div', { class: 'clinic-head' }, doc, el('p', {}, el('b', { text: verdict }), el('br'), el('span', { class: 'muted', text: rounds }))),
+    ds.map(d => noteFor(d, true)),
+    el('p', { class: 'muted small' }, 'Dr. Tidepool reads what Tidepool already watches: memory limits, restart policies, healthchecks, ',
+      'the journal and a day of samples. The doctor only suggests; nothing is changed for you.'),
+  );
+}
+
+function drawDoctorPortrait(c) {
+  // Reuse the tank's own doctor drawing, at rest, for the Clinic header.
+  const g = c.getContext('2d');
+  const fake = { t: 0, U: 40, H: 56, floorY: 56, W: 88, entities: new Map(), effects: [], reduced: true, stones: [] };
+  const d = new Doctor(fake);
+  d.x = 50; d.y = 32; d.dir = 1;
+  d.draw(g);
+}
 
 // ---------- records ----------
 function renderRecords() {
@@ -494,10 +592,12 @@ async function renderGuide() {
     el('ul', { class: 'tips' },
       el('li', {}, 'Tap open water to drop food. Hungry creatures come to eat.'),
       el('li', {}, 'Tap a creature to see its stats, history, and to rename it.'),
-      el('li', {}, 'Keys: ', el('kbd', { text: 'J' }), ' journal, ', el('kbd', { text: 'C' }), ' creatures, ', el('kbd', { text: 'R' }), ' records, ',
+      el('li', {}, 'Keys: ', el('kbd', { text: 'J' }), ' journal, ', el('kbd', { text: 'C' }), ' creatures, ', el('kbd', { text: 'R' }), ' records, ', el('kbd', { text: 'D' }), ' clinic, ',
         el('kbd', { text: 'L' }), ' name tags, ', el('kbd', { text: 'S' }), ' sound, ', el('kbd', { text: 'F' }), ' fullscreen, ', el('kbd', { text: '/' }), ' search, ', el('kbd', { text: 'Esc' }), ' close.'),
       el('li', {}, 'Add ', el('code', { text: '?kiosk' }), ' to the URL for a wall tablet: no buttons, a clock, auto-hiding chrome.'),
-      el('li', {}, 'Search understands ', el('code', { text: 'is:sick' }), ', ', el('code', { text: 'species:crab' }), ', ', el('code', { text: 'project:immich' }), ', ', el('code', { text: 'host:mac' }), '.'),
+      el('li', {}, 'The little striped fish with a head mirror is Dr. Tidepool. It visits anyone with an open diagnosis (the ',
+        el('b', { text: '+' }), ' badge). Open the Clinic to read the notes.'),
+      el('li', {}, 'Search understands ', el('code', { text: 'is:sick' }), ', ', el('code', { text: 'is:patient' }), ', ', el('code', { text: 'species:crab' }), ', ', el('code', { text: 'project:immich' }), ', ', el('code', { text: 'host:mac' }), '.'),
       el('li', {}, 'The reef dresses up in late October, December, New Year and mid-February. Preview with ',
         el('code', { text: '?season=winter' }), ' (or halloween, newyear, valentine, none).',
         tank.seasonal.name ? ' ' + SEASON_TEXT[tank.seasonal.name] : '')),
@@ -524,6 +624,7 @@ function openCard(key) {
   $('#card').setAttribute('aria-hidden', 'false');
   if (window.innerWidth <= 720) closeDrawer();
   state.detail = null;
+  renderCardNotes();
   updateCard();
   loadDetail(key);
   startPortrait();
@@ -611,9 +712,17 @@ async function loadDetail(key) {
     const res = await fetch('api/fish/' + encodeURIComponent(key));
     if (!res.ok || state.selected !== key) return;
     state.detail = await res.json();
+    renderCardNotes();
     drawSpark();
     put($('#card-journal'), ...journalItems(state.detail.journal, true));
   } catch { /* offline; try again on next open */ }
+}
+
+function renderCardNotes() {
+  const box = $('#card-doctor');
+  const ds = (state.detail && state.detail.diagnoses) || [];
+  box.hidden = !ds.length;
+  put(box, ds.length ? el('h3', { text: "Doctor's note" }) : null, ds.map(d => noteFor(d, false)));
 }
 
 function updateCard() {
@@ -815,6 +924,7 @@ document.addEventListener('keydown', ev => {
   else if (k === 'j') openTab('journal');
   else if (k === 'c') openTab('creatures');
   else if (k === 'r') openTab('records');
+  else if (k === 'd') openTab('clinic');
   else if (k === 'g' || k === '?') openTab('guide');
   else if (k === 'l') setLabels(!state.labels);
   else if (k === 's') setSound(!state.sound);
