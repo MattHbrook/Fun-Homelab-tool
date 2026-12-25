@@ -616,12 +616,21 @@ tablet does less work than it did on v2.1.0.
 - Optional basic auth. If you publish Tidepool through Cloudflare, put it behind
   Cloudflare Access or set `TIDEPOOL_AUTH_*`: container names and images are
   mildly sensitive. Wrong passwords wait before they're refused, and only a
-  few can wait at once, so guessing is limited to a few tries a second.
+  few can wait at once, so guessing is limited to a few tries a second. The
+  price: while someone is hammering wrong passwords, every login (yours
+  too) gets *429 too many wrong passwords* until they stop, because answering
+  the right one would tell the guesser it was right.
 - Without basic auth, the UI refuses host names that aren't yours (see
   `TIDEPOOL_ALLOWED_HOSTS`), so a web page you visit can't read your tank
   through DNS rebinding.
 - Webhook URLs are secrets: they're never logged (errors name only the host),
-  and Tidepool doesn't follow a webhook's redirects.
+  and Tidepool doesn't follow a webhook's redirects. If your webhook answers
+  with a redirect (say http to https), the log says so: put the final URL in
+  `TIDEPOOL_NOTIFY_URL`.
+- One address can hold at most 16 live tank streams (browser tabs), and
+  Tidepool serves at most 512 connections at once. Behind a reverse proxy,
+  every browser shares the proxy's address, so 16 tabs is the limit for the
+  whole house there.
 - Labels are untrusted input. Nicknames from `tidepool.nickname` are cut to 40
   characters with control and right-to-left override characters removed, and
   everything from Docker is drawn as text, never as HTML.

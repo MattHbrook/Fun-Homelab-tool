@@ -193,27 +193,38 @@ func (p *perClient) release(ip string) {
 
 // ---------- connection cap ----------
 
-// LimitListener accepts at most n connections at once; further clients wait
-// in the kernel's backlog until one closes. Each idle connection costs Go
-// about 10 KB, so without a cap a flood of idle keep-alives can push the
-// container into its memory limit.
+// LimitListener serves at most n connections at once; a connection over the
+// cap is accepted but waits for a free slot before Go reads from it. Each
+// idle connection costs Go about 10 KB, so without a cap a flood of idle
+// keep-alives can push the container into its memory limit.
 func LimitListener(l net.Listener, n int) net.Listener {
-	return &limitListener{Listener: l, sem: make(chan struct{}, n)}
+	return &limitListener{Listener: l, sem: make(chan struct{}, n), done: make(chan struct{})}
 }
 
 type limitListener struct {
 	net.Listener
-	sem chan struct{}
+	sem       chan struct{}
+	done      chan struct{}
+	closeOnce sync.Once
 }
 
 func (l *limitListener) Accept() (net.Conn, error) {
-	l.sem <- struct{}{}
 	c, err := l.Listener.Accept()
 	if err != nil {
-		<-l.sem
 		return nil, err
 	}
+	select {
+	case l.sem <- struct{}{}:
+	case <-l.done: // shutting down: don't wait for a slot
+		c.Close()
+		return nil, net.ErrClosed
+	}
 	return &limitConn{Conn: c, release: func() { <-l.sem }}, nil
+}
+
+func (l *limitListener) Close() error {
+	l.closeOnce.Do(func() { close(l.done) })
+	return l.Listener.Close()
 }
 
 type limitConn struct {

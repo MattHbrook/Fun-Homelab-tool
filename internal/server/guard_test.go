@@ -228,3 +228,32 @@ func TestLimitListener(t *testing.T) {
 		t.Fatal("slot not released on close")
 	}
 }
+
+func TestLimitListenerCloseUnblocksAtCap(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := LimitListener(ln, 1)
+	c1, _ := net.Dial("tcp", ln.Addr().String())
+	defer c1.Close()
+	held, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	c2, _ := net.Dial("tcp", ln.Addr().String())
+	defer c2.Close()
+	errc := make(chan error, 1)
+	go func() { _, err := l.Accept(); errc <- err }() // stuck waiting for a slot
+	time.Sleep(100 * time.Millisecond)
+	l.Close()
+	select {
+	case err := <-errc:
+		if err == nil {
+			t.Fatal("Accept after Close should fail")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close didn't unblock an Accept waiting at the cap")
+	}
+}

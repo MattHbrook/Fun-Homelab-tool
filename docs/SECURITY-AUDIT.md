@@ -217,7 +217,10 @@ from 22 MB to **109 MB**, and ~2,000 took the real stack (128 MB cap) to
 **103 MB of 128 MB**. Not much more would get it OOM-killed.
 
 *Fix (PR A).* `IdleTimeout: 90s`, `MaxHeaderBytes: 64 KB`, and at most 512
-open connections (the rest wait in the kernel backlog). Re-test: 3,000
+open connections (the rest wait for a free slot). The cap trades memory
+for availability: 512 connections kept busy can still lock others out, but
+can't crash Tidepool; a LAN attacker can always flood a home server's port
+anyway. Re-test: 3,000
 attempted connections held Tidepool at 48–53 MB, falling back once the idle
 timeout expired; the UI stayed up. Test: `TestLimitListener`.
 
