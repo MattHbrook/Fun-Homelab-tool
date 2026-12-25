@@ -119,8 +119,12 @@ func (e *Engine) runDoctor(ctx context.Context) {
 	}
 }
 
-// Rounds examines every creature once and journals what changed.
+// Rounds examines every creature once and journals what changed. Calls are
+// serialised: a round reads the open diagnoses (for hysteresis) and then
+// replaces them, so two rounds must never interleave.
 func (e *Engine) Rounds(ctx context.Context) {
+	e.roundsMu.Lock()
+	defer e.roundsMu.Unlock()
 	now := e.now()
 	snap := e.Snapshot()
 	recent, err := e.st.SamplesSince(ctx, now.Add(-90*time.Minute))

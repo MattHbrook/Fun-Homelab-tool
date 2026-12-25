@@ -143,6 +143,7 @@ type Engine struct {
 	diags      map[string]*openDiag // open diagnoses by key+code
 	doctorAt   time.Time
 	doctorKick chan struct{}
+	roundsMu   sync.Mutex // one round at a time
 }
 
 // New creates an engine. notify may be nil.
