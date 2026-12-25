@@ -94,7 +94,8 @@ the sand). The water turned murky because the tank's mood dropped.
   totals and a **30 days** view next to the 24-hour chart. On anniversaries in
   the tank (a week, a month, 100 and 200 days, every year) a creature wears a
   party hat, sheds the odd puff of confetti and gets a journal line
-  (`birthday`).
+  (`birthday`). Age counts from the first time Tidepool saw a container with
+  that name, so a container recreated under the same name keeps its age.
 - **Records**: Elder (longest uptime), Heavyweight, Zoomies, Chatterbox, Phoenix
   (most incidents), Fashionista (most image updates), Old-timer, Hatchling, plus a
   species census and a list of schools.

@@ -379,7 +379,12 @@ func (s *Store) Prune(ctx context.Context, now time.Time, sampleKeep, journalKee
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM journal WHERE ts<?`, unix(now.Add(-journalKeep))); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM daily WHERE day<?`, now.AddDate(-1, 0, -1).Format(DayFormat))
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM daily WHERE day<?`, now.AddDate(-1, 0, -1).Format(DayFormat)); err != nil {
+		return err
+	}
+	// Birthday markers ("birthday:<key>:<day>") only matter on their day.
+	_, err := s.db.ExecContext(ctx, `DELETE FROM meta WHERE k LIKE 'birthday:%' AND substr(k, -10) < ?`,
+		now.AddDate(0, 0, -2).Format(DayFormat))
 	return err
 }
 

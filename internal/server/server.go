@@ -339,12 +339,13 @@ func (s *Server) fish(w http.ResponseWriter, r *http.Request) {
 		"fish": f, "samples": Downsample(samples, 160), "journal": entries, "diagnoses": diags,
 	}
 	if bt, ok := s.Tank.(BioTank); ok {
+		// The biography is an extra: if it can't be read, the card still opens.
 		b, found, err := bt.Bio(r.Context(), key)
 		if err != nil {
-			s.fail(w, "reading its biography", err)
-			return
-		}
-		if found {
+			if s.Log != nil {
+				s.Log.Warn("reading a biography", "fish", key, "err", err)
+			}
+		} else if found {
 			out["bio"] = b
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -360,5 +361,20 @@ func TestFishBio(t *testing.T) {
 	rec := do(t, s.Handler(), "GET", "/api/fish/plex", "", nil)
 	if !strings.Contains(rec.Body.String(), `"bio":{"traits":[{"name":"Glutton"`) || !strings.Contains(rec.Body.String(), `"birthday":"1 year"`) {
 		t.Errorf("bio: %s", rec.Body)
+	}
+}
+
+type brokenBio struct{ *fakeTank }
+
+func (brokenBio) Bio(context.Context, string) (bio.Bio, bool, error) {
+	return bio.Bio{}, true, errors.New("disk on fire")
+}
+
+func TestFishWithoutBio(t *testing.T) {
+	s, ft, _ := setup(t, "", "")
+	s.Tank = brokenBio{ft}
+	rec := do(t, s.Handler(), "GET", "/api/fish/plex", "", nil)
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), `"bio"`) || !strings.Contains(rec.Body.String(), `"fish"`) {
+		t.Errorf("card broke with its bio: %d %s", rec.Code, rec.Body)
 	}
 }

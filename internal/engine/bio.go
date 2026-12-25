@@ -106,6 +106,7 @@ func (e *Engine) Birthdays(ctx context.Context) {
 	now := e.now()
 	today := now.In(time.Local).Format(store.DayFormat)
 	var entries []tank.Entry
+	var marks []string
 	for _, f := range e.Snapshot().Fish {
 		if f.Birthday == "" {
 			continue
@@ -119,16 +120,19 @@ func (e *Engine) Birthdays(ctx context.Context) {
 			Time: now, Key: f.Key, Nickname: f.Nickname, Species: f.Species,
 			Kind: KindBirthday, Severity: tank.SevGood, Title: title, Detail: detail,
 		})
-		if err := e.st.SetMeta(ctx, mk, "1"); err != nil {
-			e.log.Warn("birthday", "err", err)
-		}
+		marks = append(marks, mk)
 	}
 	if len(entries) == 0 {
 		return
 	}
 	if err := e.st.AddEntries(ctx, entries); err != nil {
 		e.log.Error("save journal", "err", err)
-		return
+		return // no marks written: the next check tries again
+	}
+	for _, mk := range marks {
+		if err := e.st.SetMeta(ctx, mk, "1"); err != nil {
+			e.log.Warn("birthday", "err", err)
+		}
 	}
 	for _, en := range entries {
 		e.log.Info("journal", "fish", en.Key, "kind", en.Kind, "title", en.Title)

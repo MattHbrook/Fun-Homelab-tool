@@ -261,3 +261,56 @@ func TestRollupKeepsStatsForIncidentOnlyDays(t *testing.T) {
 		t.Errorf("clobbered: %+v", d)
 	}
 }
+
+func TestRollupAcrossDST(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	loc, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Skip("no tzdata")
+	}
+	// 2026-03-08 is 23 hours long in Chicago; sample every minute of it.
+	start := time.Date(2026, 3, 8, 0, 0, 0, 0, loc)
+	end := start.AddDate(0, 0, 1)
+	n := 0
+	for t := start; t.Before(end); t = t.Add(time.Minute) {
+		s.AddSamples(ctx, t, map[string]Sample{"a": {CPU: 1, Mem: 1}})
+		n++
+	}
+	if n != 23*60 {
+		t.Fatalf("setup: %d minutes", n)
+	}
+	if err := s.RollupDay(ctx, start.Add(12*time.Hour), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Days(ctx, "a", "2026-03-01")
+	if len(got["a"]) != 1 || got["a"][0].UpMin != 23*60 || got["a"][0].Day != "2026-03-08" {
+		t.Errorf("dst day: %+v", got["a"])
+	}
+}
+
+func TestPruneDailyAndMarkers(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	s.PutDays(ctx, []Day{{Key: "a", Day: "2025-05-01"}, {Key: "a", Day: "2026-05-01"}})
+	s.SetMeta(ctx, "birthday:a:2026-05-01", "1")
+	s.SetMeta(ctx, "birthday:a:2026-06-01", "1")
+	s.SetMeta(ctx, "keep", "1")
+	if err := s.Prune(ctx, now, time.Hour, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Days(ctx, "a", "2000-01-01")
+	if len(got["a"]) != 1 || got["a"][0].Day != "2026-05-01" {
+		t.Errorf("daily after prune: %+v", got["a"])
+	}
+	if v, _ := s.Meta(ctx, "birthday:a:2026-05-01"); v != "" {
+		t.Error("old marker kept")
+	}
+	if v, _ := s.Meta(ctx, "birthday:a:2026-06-01"); v == "" {
+		t.Error("today's marker pruned")
+	}
+	if v, _ := s.Meta(ctx, "keep"); v == "" {
+		t.Error("other meta pruned")
+	}
+}
