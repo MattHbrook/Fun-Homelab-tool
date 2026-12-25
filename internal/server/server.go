@@ -21,6 +21,7 @@ import (
 
 	"github.com/MattHbrook/Tidepool/internal/docker"
 	"github.com/MattHbrook/Tidepool/internal/engine"
+	"github.com/MattHbrook/Tidepool/internal/keeper"
 	"github.com/MattHbrook/Tidepool/internal/store"
 	"github.com/MattHbrook/Tidepool/internal/tank"
 )
@@ -38,6 +39,13 @@ type LogTank interface {
 	Logs(ctx context.Context, key string, tail int) (<-chan docker.LogLine, <-chan error, error)
 }
 
+// ClinicTank is implemented by tanks with a doctor (Dr. Tidepool).
+type ClinicTank interface {
+	Clinic() []keeper.Diagnosis
+	Diagnoses(key string) []keeper.Diagnosis
+	DoctorCheckedAt() time.Time
+}
+
 // Server holds dependencies.
 type Server struct {
 	Tank     Tank
@@ -49,6 +57,7 @@ type Server struct {
 	Version  string
 	Settings map[string]any // non-secret settings shown in the UI
 	Logs     bool           // serve /api/fish/{key}/logs (TIDEPOOL_LOGS)
+	NoDoctor bool           // TIDEPOOL_DOCTOR=false
 
 	logSlots    chan struct{} // caps concurrent log streams
 	streamSlots chan struct{} // caps concurrent tank streams
@@ -103,6 +112,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/fish/{key}", s.fish)
 	mux.HandleFunc("PUT /api/fish/{key}/nickname", s.nickname)
 	mux.HandleFunc("GET /api/fish/{key}/logs", s.logs)
+	mux.HandleFunc("GET /api/clinic", s.clinic)
 	mux.HandleFunc("GET /api/ha", s.ha)
 	mux.HandleFunc("GET /api/about", s.about)
 	mux.Handle("GET /", s.static())
@@ -315,9 +325,28 @@ func (s *Server) fish(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "reading the journal", err)
 		return
 	}
+	diags := []keeper.Diagnosis{}
+	if ct, ok := s.Tank.(ClinicTank); ok {
+		diags = ct.Diagnoses(key)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"fish": f, "samples": Downsample(samples, 160), "journal": entries,
+		"fish": f, "samples": Downsample(samples, 160), "journal": entries, "diagnoses": diags,
 	})
+}
+
+// clinic lists every open diagnosis, worst first, and when the doctor last
+// did the rounds. With the doctor off it answers enabled: false.
+func (s *Server) clinic(w http.ResponseWriter, _ *http.Request) {
+	ct, ok := s.Tank.(ClinicTank)
+	if !ok || s.NoDoctor {
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "diagnoses": []keeper.Diagnosis{}})
+		return
+	}
+	var checked *time.Time
+	if t := ct.DoctorCheckedAt(); !t.IsZero() {
+		checked = &t
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "checkedAt": checked, "diagnoses": ct.Clinic()})
 }
 
 // logs streams a creature's recent and new log lines as Server-Sent Events:

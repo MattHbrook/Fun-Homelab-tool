@@ -47,19 +47,52 @@ type Inspect struct {
 	ID           string `json:"Id"`
 	RestartCount int    `json:"RestartCount"`
 	State        struct {
-		Status     string `json:"Status"`
-		Running    bool   `json:"Running"`
-		Paused     bool   `json:"Paused"`
-		Restarting bool   `json:"Restarting"`
-		OOMKilled  bool   `json:"OOMKilled"`
-		ExitCode   int    `json:"ExitCode"`
-		StartedAt  string `json:"StartedAt"`
-		FinishedAt string `json:"FinishedAt"`
-		Health     *struct {
-			Status        string `json:"Status"`
-			FailingStreak int    `json:"FailingStreak"`
-		} `json:"Health"`
+		Status     string  `json:"Status"`
+		Running    bool    `json:"Running"`
+		Paused     bool    `json:"Paused"`
+		Restarting bool    `json:"Restarting"`
+		OOMKilled  bool    `json:"OOMKilled"`
+		ExitCode   int     `json:"ExitCode"`
+		StartedAt  string  `json:"StartedAt"`
+		FinishedAt string  `json:"FinishedAt"`
+		Health     *Health `json:"Health"`
 	} `json:"State"`
+	HostConfig struct {
+		Memory        int64 `json:"Memory"` // configured limit in bytes; 0 = none
+		RestartPolicy struct {
+			Name string `json:"Name"`
+		} `json:"RestartPolicy"`
+	} `json:"HostConfig"`
+}
+
+// Health is a container's healthcheck state.
+type Health struct {
+	Status        string      `json:"Status"`
+	FailingStreak int         `json:"FailingStreak"`
+	Log           []HealthRun `json:"Log"`
+}
+
+// HealthRun is one healthcheck run.
+type HealthRun struct {
+	ExitCode int    `json:"ExitCode"`
+	Output   string `json:"Output"`
+}
+
+// HealthOutput is the output of the most recent healthcheck run, if any.
+func (i Inspect) HealthOutput() string {
+	if i.State.Health == nil || len(i.State.Health.Log) == 0 {
+		return ""
+	}
+	return i.State.Health.Log[len(i.State.Health.Log)-1].Output
+}
+
+// FinishedAt parses State.FinishedAt; zero time if unknown.
+func (i Inspect) FinishedAt() time.Time {
+	t, err := time.Parse(time.RFC3339Nano, i.State.FinishedAt)
+	if err != nil || t.Year() < 2000 {
+		return time.Time{}
+	}
+	return t
 }
 
 // StartedAt parses State.StartedAt; zero time if unknown.

@@ -31,6 +31,8 @@ type Config struct {
 	JournalRetention time.Duration
 	TankName         string
 	Demo             bool
+	NoDoctor         bool // don't run Dr. Tidepool's rounds
+	QuoteHealth      bool // let diagnoses quote healthcheck output (TIDEPOOL_LOGS)
 }
 
 // Host describes the machine the tank lives on.
@@ -137,6 +139,10 @@ type Engine struct {
 	subs  map[chan Update]struct{}
 
 	kick chan string
+
+	diags      map[string]*openDiag // open diagnoses by key+code
+	doctorAt   time.Time
+	doctorKick chan struct{}
 }
 
 // New creates an engine. notify may be nil.
@@ -164,6 +170,9 @@ func New(src docker.Source, st *store.Store, cfg Config, log *slog.Logger, notif
 		stats:    map[string]*statState{},
 		subs:     map[chan Update]struct{}{},
 		kick:     make(chan string, 256),
+
+		diags:      map[string]*openDiag{},
+		doctorKick: make(chan struct{}, 1),
 	}
 }
 
@@ -233,11 +242,15 @@ func (e *Engine) Run(ctx context.Context) error {
 	e.bootstrap = len(recs) == 0
 	e.mu.Unlock()
 
+	e.loadDiagnoses(ctx)
 	e.refreshInfo(ctx)
 	e.refresh(ctx, nil)
 	e.sampleStats(ctx)
 
 	go e.watchEvents(ctx)
+	if !e.cfg.NoDoctor {
+		go e.runDoctor(ctx)
+	}
 
 	poll := time.NewTicker(e.cfg.PollInterval)
 	defer poll.Stop()
@@ -513,6 +526,10 @@ func (e *Engine) refresh(ctx context.Context, dirty map[string]bool) {
 				e.notify(en)
 			}
 		}
+		select { // something happened: the doctor should take a look
+		case e.doctorKick <- struct{}{}:
+		default:
+		}
 	}
 	e.publish(Update{Snapshot: &snap, Entries: entries})
 }
@@ -623,6 +640,12 @@ func (e *Engine) observationsLocked(visibleOnly bool) []tank.Observation {
 			o.OOMKilled = in.State.OOMKilled
 			o.StartedAt = in.StartedAt().Truncate(time.Millisecond)
 			o.Restarts = in.RestartCount
+			if in.HostConfig.Memory > 0 {
+				o.MemCap = uint64(in.HostConfig.Memory)
+			}
+			o.RestartPolicy = in.HostConfig.RestartPolicy.Name
+			o.FinishedAt = in.FinishedAt().Truncate(time.Millisecond)
+			o.HealthOutput = in.HealthOutput()
 		}
 		if s, ok := e.stats[c.ID]; ok && c.State == "running" {
 			o.CPU, o.MemBytes, o.MemLimit = s.cpu, s.mem, s.limit
@@ -683,6 +706,7 @@ func (e *Engine) rebuildLocked(now time.Time, rc recent) {
 	}
 	sort.Slice(fish, func(i, j int) bool { return fish[i].Key < fish[j].Key })
 	tank.SpreadHues(fish)
+	e.applyDiagsLocked(fish)
 	e.snap = Snapshot{
 		TankName: e.cfg.TankName, Host: e.host, Mood: tank.MoodOf(fish, rc.bad, rc.warn),
 		Counts: counts, Fish: fish, UpdatedAt: now, Connected: e.connected, Error: e.lastErr,

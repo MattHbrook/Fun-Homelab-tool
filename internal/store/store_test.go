@@ -146,3 +146,58 @@ func TestMeta(t *testing.T) {
 		t.Errorf("meta = %q", v)
 	}
 }
+
+func TestBuckets(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	base := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	for i := 0; i < 20; i++ {
+		ts := base.Add(time.Duration(i) * time.Minute)
+		if err := s.AddSamples(ctx, ts, map[string]Sample{"a": {CPU: float64(i), Mem: uint64(100 + i)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.Buckets(ctx, base, 10*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := got["a"]
+	if len(b) != 2 {
+		t.Fatalf("buckets: %+v", b)
+	}
+	// CPU is the average, memory the peak, stamped at the bucket's end.
+	if b[0].CPU != 4.5 || b[0].Mem != 109 || !b[0].Time.Equal(base.Add(10*time.Minute)) {
+		t.Errorf("first bucket: %+v", b[0])
+	}
+	if b[1].Mem != 119 {
+		t.Errorf("second bucket: %+v", b[1])
+	}
+}
+
+func TestDiagnosesAndMood(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	since := time.Now().Add(-time.Hour).Truncate(time.Millisecond).UTC()
+	if err := s.ReplaceDiagnoses(ctx, []StoredDiagnosis{{Key: "a", Code: "oom", Since: since, Body: []byte(`{}`)}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReplaceDiagnoses(ctx, []StoredDiagnosis{{Key: "b", Code: "leak", Since: since, Body: []byte(`{"x":1}`)}}); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := s.LoadDiagnoses(ctx)
+	if err != nil || len(ds) != 1 || ds[0].Key != "b" || !ds[0].Since.Equal(since) || string(ds[0].Body) != `{"x":1}` {
+		t.Fatalf("replace: %+v %v", ds, err)
+	}
+	// A doctor's note is bad news about a creature, not another bad event:
+	// it mustn't cloud the water a second time.
+	err = s.AddEntries(ctx, []tank.Entry{
+		{Time: time.Now(), Key: "b", Kind: "diagnosed", Severity: tank.SevBad},
+		{Time: time.Now(), Key: "b", Kind: "died", Severity: tank.SevBad},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.CountSince(ctx, tank.SevBad, since); n != 1 {
+		t.Errorf("counted %d bad entries, want 1", n)
+	}
+}

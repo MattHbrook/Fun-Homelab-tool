@@ -110,6 +110,9 @@ func run() error {
 	var src docker.Source
 	if cfg.Demo {
 		d := demo.New(uint64(time.Now().UnixNano()), 4*time.Second)
+		if err := d.Backfill(ctx, st, time.Now()); err != nil {
+			log.Warn("demo: backfilling history", "err", err)
+		}
 		go d.Run(ctx)
 		src = d
 		log.Info("demo mode: simulating a homelab, no Docker access needed")
@@ -158,6 +161,7 @@ func run() error {
 		StatsConcurrency: cfg.StatsConcurrency, Hide: cfg.Hide, ShowStopped: cfg.ShowStopped,
 		SampleRetention: cfg.SampleRetention, JournalRetention: cfg.JournalRetention,
 		TankName: cfg.TankName, Demo: cfg.Demo,
+		NoDoctor: !cfg.Doctor, QuoteHealth: cfg.Logs,
 	}, log, onEntry)
 
 	switch {
@@ -186,12 +190,12 @@ func run() error {
 
 	srv := &server.Server{
 		Tank: eng, Store: st, Static: web.Static(), User: cfg.BasicAuthUser, Pass: cfg.BasicAuthPass,
-		Log: log, Version: version, Logs: cfg.Logs,
+		Log: log, Version: version, Logs: cfg.Logs, NoDoctor: !cfg.Doctor,
 		Settings: map[string]any{
 			"tankName": cfg.TankName, "demo": cfg.Demo, "pollInterval": cfg.PollInterval.String(),
 			"statsInterval": cfg.StatsInterval.String(), "showStopped": cfg.ShowStopped,
 			"hide": cfg.Hide, "notifications": n != nil, "auth": cfg.BasicAuthUser != "",
-			"historyRetention": cfg.SampleRetention.String(), "seasons": cfg.Seasons, "logs": cfg.Logs, "music": cfg.HAURL != "" || cfg.Demo,
+			"historyRetention": cfg.SampleRetention.String(), "seasons": cfg.Seasons, "logs": cfg.Logs, "doctor": cfg.Doctor, "music": cfg.HAURL != "" || cfg.Demo,
 		},
 	}
 	httpSrv := &http.Server{
