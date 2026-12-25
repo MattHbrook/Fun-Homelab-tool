@@ -30,6 +30,9 @@ type LogSource interface {
 	Logs(ctx context.Context, id string, tail int, follow bool) (<-chan LogLine, <-chan error)
 }
 
+// maxLogFrame caps how much of one multiplexed frame is kept in memory.
+const maxLogFrame = 256 * 1024
+
 // MaxLogLine caps the length of a single line, in runes.
 const MaxLogLine = 400
 
@@ -119,9 +122,16 @@ func parseMux(br *bufio.Reader, emit func(LogLine) bool) error {
 		if hdr[0] == 2 {
 			stream = "stderr"
 		}
-		n := binary.BigEndian.Uint32(hdr[4:])
-		payload := make([]byte, n)
-		if _, err := io.ReadFull(br, payload); err != nil {
+		n := int64(binary.BigEndian.Uint32(hdr[4:]))
+		// Never trust the header with an allocation: keep at most
+		// maxLogFrame bytes of a frame and skip the rest.
+		keep := min(n, maxLogFrame)
+		payload := make([]byte, keep)
+		_, err := io.ReadFull(br, payload)
+		if err == nil && n > keep {
+			_, err = io.CopyN(io.Discard, br, n-keep)
+		}
+		if err != nil {
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 				return nil
 			}

@@ -39,6 +39,7 @@ type Source struct {
 	events chan docker.Event
 	seq    int
 	tick   time.Duration
+	clock  func() time.Time // stats clock; tests can step it
 }
 
 type spec struct {
@@ -85,6 +86,7 @@ func New(seed uint64, tick time.Duration) *Source {
 		rng:    rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)),
 		events: make(chan docker.Event, 64),
 		tick:   tick,
+		clock:  time.Now,
 	}
 	now := time.Now()
 	for i, sp := range homelab {
@@ -339,7 +341,7 @@ func (s *Source) Stats(_ context.Context, id string) (docker.Stats, error) {
 	if b == nil || b.c.State != "running" {
 		return docker.Stats{}, fmt.Errorf("not running")
 	}
-	now := time.Now()
+	now := s.clock()
 	const ncpu = 4
 	t := float64(now.UnixMilli()) / 1000
 	phase := float64(len(b.c.Names[0]))

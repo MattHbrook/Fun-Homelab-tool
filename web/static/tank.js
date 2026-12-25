@@ -62,6 +62,19 @@ export class Tank {
     this.music = null;      // {title, artist, player, bpm} while something plays
     this.musicLevel = 0;    // eases 0..1 so the dance fades in and out
     this.bpm = 100;
+    // Frame budget. A wall tablet doesn't need 60 frames a second of fish:
+    // 30 looks smooth and halves the work. `?fps=` overrides, `?eco` goes
+    // further (20 fps, 1x resolution, no light rays or night glow).
+    const q = new URLSearchParams(location.search);
+    this.eco = q.has('eco');
+    const touch = window.matchMedia('(pointer: coarse)').matches;
+    const fps = Number(q.get('fps'));
+    this.fps = fps > 0 ? clamp(fps, 5, 120) : this.eco ? 20 : (opts.kiosk || touch) ? 30 : 60;
+    const dpr = Number(q.get('dpr'));
+    this.maxDpr = dpr > 0 ? clamp(dpr, 0.5, 3) : this.eco ? 1 : 2;
+    this.glowCache = new Map();
+    this.lastDraw = 0;
+    this.frameMs = 0; // smoothed cost of update + draw, for ?debug
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -75,17 +88,30 @@ export class Tank {
 
   // ---------- layout ----------
   resize() {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
     const r = this.canvas.getBoundingClientRect();
-    this.W = Math.max(320, r.width);
-    this.H = Math.max(320, r.height);
+    const W = Math.max(320, r.width), H = Math.max(320, r.height);
+    // Cap the backing store at ~2.4 megapixels: a 2560x1600 tablet at 2x
+    // would otherwise fill 16 MP per frame for little visible gain.
+    let dpr = Math.min(this.maxDpr, window.devicePixelRatio || 1);
+    dpr = Math.max(0.5, Math.min(dpr, Math.sqrt(2.4e6 / (W * H))));
+    const oldW = this.W, oldH = this.H;
+    this.W = W;
+    this.H = H;
     this.dpr = dpr;
     this.canvas.width = Math.round(this.W * dpr);
     this.canvas.height = Math.round(this.H * dpr);
     this.floorY = this.H * 0.86;
     this.bgKey = '';
+    this.vignette = null;
     this.unit();
-    this.makePlants();
+    // Keep the scenery where it was (phones resize whenever the URL bar
+    // slides); only lay it out afresh the first time.
+    if (!this.plants.length) this.makePlants();
+    else if (oldW !== W || oldH !== H) {
+      const kx = W / oldW, ky = H / oldH;
+      for (const p of this.plants) { p.x *= kx; p.h *= ky; }
+      for (const st of this.stones) st.x *= kx;
+    }
     while (this.motes.length < 70) {
       this.motes.push({ x: rand(0, this.W), y: rand(0, this.H), r: rand(0.5, 1.8), s: rand(2, 8), p: rand(0, TAU) });
     }
@@ -174,7 +200,9 @@ export class Tank {
     };
   }
 
-  setMood(m) { this.mood = m || { score: 100 }; this.bgKey = ''; }
+  // The background's cache key already includes the murk, so it only
+  // repaints when the score actually moves.
+  setMood(m) { this.mood = m || { score: 100 }; }
   setNet(rate) { this.netRate = rate || 0; }
   setLabels(on) { this.labels = on; }
   setTheme(t) { this.theme = t; this.bgKey = ''; }
@@ -288,15 +316,19 @@ export class Tank {
     this.running = true;
     const frame = now => {
       if (!this.running) return;
+      requestAnimationFrame(frame);
+      if (document.hidden) { this.last = now; return; }
+      // Skip display refreshes until a frame is due (with a little slack so
+      // a 60 Hz screen at 30 fps draws every other refresh, not every third).
+      if (now - this.last < 1000 / this.fps - 4) return;
       let dt = (now - this.last) / 1000;
       this.last = now;
-      if (!document.hidden) {
-        dt = clamp(dt, 0, 0.05) * (this.reduced ? 0.5 : 1);
-        this.t += dt;
-        this.update(dt);
-        this.draw();
-      }
-      requestAnimationFrame(frame);
+      dt = clamp(dt, 0, 0.1) * (this.reduced ? 0.5 : 1);
+      const t0 = performance.now();
+      this.t += dt;
+      this.update(dt);
+      this.draw();
+      this.frameMs = this.frameMs * 0.95 + (performance.now() - t0) * 0.05;
     };
     requestAnimationFrame(frame);
   }
@@ -633,7 +665,7 @@ export class Tank {
   drawRays(ctx) {
     const light = this.light;
     const ml = this.reduced ? 0 : this.musicLevel;
-    if (light < 0.08 && ml < 0.05) return;
+    if (this.eco || (light < 0.08 && ml < 0.05)) return;
     const { beats, pulse } = this.beat();
     const disco = ml * (1 - light); // after dark, music lights the water in colour
     ctx.save();
@@ -663,6 +695,7 @@ export class Tank {
 
   drawPlants(ctx, front) {
     const light = this.light;
+    const beatSway = this.reduced || !this.musicLevel ? 0 : this.beat().beats * Math.PI;
     for (const p of this.plants) {
       if (p.front !== front) continue;
       for (let b = 0; b < p.blades; b++) {
@@ -678,7 +711,7 @@ export class Tank {
         for (let s = 1; s <= segs; s++) {
           const k = s / segs;
           const sway = Math.sin(this.t * 0.9 + p.phase + b + k * 2.2) * 14 * k * (this.reduced ? 0.3 : 1)
-            + (this.reduced ? 0 : Math.sin(this.beat().beats * Math.PI + p.phase) * 10 * k * this.musicLevel);
+            + (beatSway ? Math.sin(beatSway + p.phase) * 10 * k * this.musicLevel : 0);
           ctx.lineTo(bx + sway, this.floorY + 6 - h * k);
           if (p.kelp) ctx.lineWidth = p.w * (1 - k * 0.6);
         }
@@ -688,7 +721,7 @@ export class Tank {
           for (let s = 2; s <= 7; s += 2) {
             const k = s / segs;
             const sway = Math.sin(this.t * 0.9 + p.phase + k * 2.2) * 14 * k * (this.reduced ? 0.3 : 1)
-              + (this.reduced ? 0 : Math.sin(this.beat().beats * Math.PI + p.phase) * 10 * k * this.musicLevel);
+              + (beatSway ? Math.sin(beatSway + p.phase) * 10 * k * this.musicLevel : 0);
             ctx.beginPath();
             ctx.ellipse(bx + sway + 6, this.floorY - h * k, 7, 3, 0.5, 0, TAU);
             ctx.fill();
@@ -750,12 +783,33 @@ export class Tank {
       ctx.fillStyle = `rgba(70,80,40,${murk * 0.18})`;
       ctx.fillRect(0, 0, this.W, this.H);
     }
-    // vignette
-    const v = ctx.createRadialGradient(this.W / 2, this.H / 2, Math.min(this.W, this.H) * 0.4, this.W / 2, this.H / 2, Math.max(this.W, this.H) * 0.75);
-    v.addColorStop(0, 'rgba(0,0,0,0)');
-    v.addColorStop(1, 'rgba(0,0,0,0.35)');
-    ctx.fillStyle = v;
+    // vignette: one gradient, made once per size
+    if (!this.vignette) {
+      const v = ctx.createRadialGradient(this.W / 2, this.H / 2, Math.min(this.W, this.H) * 0.4, this.W / 2, this.H / 2, Math.max(this.W, this.H) * 0.75);
+      v.addColorStop(0, 'rgba(0,0,0,0)');
+      v.addColorStop(1, 'rgba(0,0,0,0.35)');
+      this.vignette = v;
+    }
+    ctx.fillStyle = this.vignette;
     ctx.fillRect(0, 0, this.W, this.H);
+  }
+
+  // A soft glow disc for a hue, drawn once and reused as an image.
+  glowSprite(h) {
+    const key = Math.round(h / 6) * 6;
+    let c = this.glowCache.get(key);
+    if (!c) {
+      c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d');
+      const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grad.addColorStop(0, `hsla(${key},90%,65%,0.28)`);
+      grad.addColorStop(1, `hsla(${key},90%,65%,0)`);
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 64, 64);
+      this.glowCache.set(key, c);
+    }
+    return c;
   }
 
   drawEntity(ctx, e, hl) {
@@ -774,13 +828,10 @@ export class Tank {
     ctx.globalAlpha = alpha;
 
     // night glow
-    if (this.night && cond !== 'ghost' && cond !== 'sleeping') {
+    if (this.night && !this.eco && cond !== 'ghost' && cond !== 'sleeping') {
       const p = palette(f.hue, cond, false);
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, u * 2.4);
-      g.addColorStop(0, `hsla(${p.h},90%,65%,0.28)`);
-      g.addColorStop(1, `hsla(${p.h},90%,65%,0)`);
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(0, 0, u * 2.4, 0, TAU); ctx.fill();
+      const r = u * 2.4;
+      ctx.drawImage(this.glowSprite(p.h), -r, -r, r * 2, r * 2);
     }
     // selection ring
     if (this.selected === e.key || this.hovered === e.key) {

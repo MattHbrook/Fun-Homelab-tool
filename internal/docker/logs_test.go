@@ -132,3 +132,18 @@ func TestClientLogsError(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestParseLogStreamHugeFrameHeader(t *testing.T) {
+	// A header claiming a 4 GiB frame followed by a little data must not
+	// allocate the claimed size; it just reads what is there.
+	var buf bytes.Buffer
+	buf.Write([]byte{1, 0, 0, 0, 0xff, 0xff, 0xff, 0xf0})
+	buf.WriteString("hello\n")
+	var got []string
+	if err := ParseLogStream(&buf, func(l LogLine) bool { got = append(got, l.Text); return true }); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) > 1 {
+		t.Fatalf("got %q", got)
+	}
+}

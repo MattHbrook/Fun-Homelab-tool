@@ -53,7 +53,7 @@ var speciesRules = []struct {
 		"open-webui", "stable-diffusion", "comfyui", "localai", "frigate", "piper", "vllm",
 	}},
 	{SpeciesTurtle, []string{
-		"backup", "restic", "borg", "duplicati", "kopia", "syncthing", "rclone", "nextcloud",
+		"backup", "restic", "borg", "borgmatic", "borgbackup", "duplicati", "kopia", "syncthing", "rclone", "nextcloud",
 		"seafile", "resilio", "urbackup", "rsync",
 	}},
 	{SpeciesJellyfish, []string{
@@ -92,14 +92,43 @@ func ClassifySpecies(name, image string, labels map[string]string) string {
 		}
 	}
 	hay := strings.ToLower(name + " " + image + " " + labels["com.docker.compose.service"])
+	var words map[string]bool
 	for _, rule := range speciesRules {
 		for _, kw := range rule.keywords {
+			if wholeWord[kw] {
+				if words == nil {
+					words = wordsOf(hay)
+				}
+				if words[kw] {
+					return rule.species
+				}
+				continue
+			}
 			if strings.Contains(hay, kw) {
 				return rule.species
 			}
 		}
 	}
 	return SpeciesFish
+}
+
+// wholeWord keywords are short or common enough to appear inside unrelated
+// names ("matter" in Mattermost, "hass" in chassis), so they only count as a
+// whole word of the name or image.
+var wholeWord = map[string]bool{
+	"matter": true, "hass": true, "mcp": true, "borg": true, "piper": true,
+	"uptime": true, "proxy": true, "llama": true, "mqtt": true,
+}
+
+// wordsOf splits a name or image reference into lowercase words.
+func wordsOf(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.FieldsFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	}) {
+		out[w] = true
+	}
+	return out
 }
 
 func hash32(s string) uint32 {

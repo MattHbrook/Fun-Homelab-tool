@@ -244,3 +244,50 @@ func TestHelpers(t *testing.T) {
 		t.Error("short series untouched")
 	}
 }
+
+func TestStaticETag(t *testing.T) {
+	s, _, _ := setup(t, "", "")
+	h := s.Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	tag := rec.Header().Get("ETag")
+	if rec.Code != 200 || tag == "" || rec.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("first load: %d etag=%q cc=%q", rec.Code, tag, rec.Header().Get("Cache-Control"))
+	}
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("If-None-Match", tag)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotModified {
+		t.Fatalf("revalidation: %d", rec.Code)
+	}
+}
+
+func TestStreamCap(t *testing.T) {
+	s, _, _ := setup(t, "", "")
+	h := s.Handler()
+	for range MaxStreams {
+		s.streamSlots <- struct{}{}
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/stream", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("over the cap: %d", rec.Code)
+	}
+}
+
+func TestSnapshotJSONShared(t *testing.T) {
+	s, ft, _ := setup(t, "", "")
+	snap := ft.Snapshot()
+	a, _ := s.snapshotJSON(&snap)
+	b, _ := s.snapshotJSON(&snap)
+	if &a[0] != &b[0] {
+		t.Error("the same update should be marshalled once")
+	}
+	other := snap
+	other.TankName = "Other"
+	c, _ := s.snapshotJSON(&other)
+	if !strings.Contains(string(c), "Other") {
+		t.Error("a new snapshot must be marshalled again")
+	}
+}

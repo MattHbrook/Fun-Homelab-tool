@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -94,7 +96,7 @@ func (n *Notifier) Handle(e tank.Entry) {
 func (n *Notifier) Build(ctx context.Context, e tank.Entry) (*http.Request, error) {
 	link := ""
 	if n.BaseURL != "" {
-		link = n.BaseURL + "/#fish=" + e.Key
+		link = n.BaseURL + "/#fish=" + url.QueryEscape(e.Key)
 	}
 	switch n.Format {
 	case "ntfy":
@@ -103,7 +105,8 @@ func (n *Notifier) Build(ctx context.Context, e tank.Entry) (*http.Request, erro
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Title", "🐠 "+e.Title)
+		// Header values must be ASCII; ntfy decodes RFC 2047 encoded words.
+		req.Header.Set("Title", mime.QEncoding.Encode("utf-8", e.Title))
 		req.Header.Set("Tags", tagFor(e.Severity))
 		if e.Severity == tank.SevBad {
 			req.Header.Set("Priority", "high")

@@ -163,3 +163,36 @@ func TestWatchMusic(t *testing.T) {
 	default:
 	}
 }
+
+func TestSharedStates(t *testing.T) {
+	var calls []string
+	var mu sync.Mutex
+	states := []State{
+		st("media_player.office", "playing", time.Now(), map[string]any{"media_title": "Song"}),
+		st("light.kitchen", "on", time.Now(), nil),
+	}
+	srv := fakeHA(t, &calls, &mu, states)
+	defer srv.Close()
+	c, _ := New(srv.URL, "secret")
+	c.ShareStates(time.Minute)
+	ctx := context.Background()
+	players, err := c.Fetch(ctx, nil, IsMediaPlayer)
+	if err != nil || len(players) != 1 {
+		t.Fatalf("players: %v %+v", err, players)
+	}
+	lights, err := c.Fetch(ctx, []string{"light.*"}, nil)
+	if err != nil || len(lights) != 1 || lights[0].EntityID != "light.kitchen" {
+		t.Fatalf("lights: %v %+v", err, lights)
+	}
+	// Filtering one watcher's view must not change the other's.
+	all, _ := c.States(ctx)
+	if len(all) != 2 || all[0].EntityID != "media_player.office" {
+		t.Fatalf("shared states were modified: %+v", all)
+	}
+	mu.Lock()
+	n := len(calls)
+	mu.Unlock()
+	if n != 1 {
+		t.Errorf("want one download, got %d: %v", n, calls)
+	}
+}

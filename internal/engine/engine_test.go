@@ -368,3 +368,33 @@ func TestEngineMultiHostZones(t *testing.T) {
 		t.Fatalf("entries %+v", entries)
 	}
 }
+
+// A restart that happens between two polls, with no Docker event to say so,
+// is still noticed: the list's uptime went backwards.
+func TestEngineRestartWithoutEvent(t *testing.T) {
+	ctx := context.Background()
+	f := &fake{inspects: map[string]docker.Inspect{}, stats: map[string]docker.Stats{}}
+	in := func(started string) docker.Inspect {
+		var i docker.Inspect
+		i.ID = "1"
+		i.State.Status = "running"
+		i.State.Running = true
+		i.State.StartedAt = started
+		return i
+	}
+	f.inspects["1"] = in("2026-12-24T08:00:00Z")
+	f.set(ctr("1", "immich", "running", "Up 2 hours"))
+	e, st := newEngine(t, filepath.Join(t.TempDir(), "t.db"), f, Config{ShowStopped: true})
+	e.refresh(ctx, nil)
+
+	f.mu.Lock()
+	f.inspects["1"] = in("2026-12-24T10:00:03Z")
+	f.mu.Unlock()
+	f.set(ctr("1", "immich", "running", "Up 4 seconds"))
+	e.refresh(ctx, nil)
+
+	got := journalKinds(t, st)
+	if len(got) != 2 || got[1] != "restarted:immich" {
+		t.Fatalf("journal: %v", got)
+	}
+}

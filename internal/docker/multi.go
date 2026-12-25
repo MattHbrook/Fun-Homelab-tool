@@ -74,10 +74,22 @@ func (m *Multi) route(id string) (Source, string, string, error) {
 	}
 	for _, x := range m.extras {
 		if x.Name == host {
+			if m.isDown(host) {
+				// Fail fast: a request to an unreachable host would hold a
+				// stats slot until it timed out and slow the whole tank.
+				return nil, "", "", fmt.Errorf("docker host %q is unreachable", host)
+			}
 			return x.Src, host, raw, nil
 		}
 	}
 	return nil, "", "", fmt.Errorf("unknown docker host %q", host)
+}
+
+// isDown reports whether an extra host failed recently and is being left alone.
+func (m *Multi) isDown(host string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.now().Before(m.retryAt[host])
 }
 
 func prefixed(host string, c Container) Container {
@@ -200,16 +212,27 @@ func (m *Multi) Info(ctx context.Context) (Info, error) {
 		m.primaryName = info.Name
 		m.mu.Unlock()
 	}
+	// Ask the extra hosts in parallel, skipping any that are known to be down,
+	// so one unplugged machine costs at most one timeout, not one each.
+	var wg sync.WaitGroup
 	for _, x := range m.extras {
-		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		xi, xerr := x.Src.Info(cctx)
-		cancel()
-		if xerr == nil && xi.Name != "" {
-			m.mu.Lock()
-			m.labels[x.Name] = xi.Name
-			m.mu.Unlock()
+		if m.isDown(x.Name) {
+			continue
 		}
+		wg.Add(1)
+		go func(x Named) {
+			defer wg.Done()
+			cctx, cancel := context.WithTimeout(ctx, ExtraHostTimeout)
+			defer cancel()
+			xi, xerr := x.Src.Info(cctx)
+			if xerr == nil && xi.Name != "" {
+				m.mu.Lock()
+				m.labels[x.Name] = xi.Name
+				m.mu.Unlock()
+			}
+		}(x)
 	}
+	wg.Wait()
 	return info, err
 }
 
