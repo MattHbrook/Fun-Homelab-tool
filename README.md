@@ -253,7 +253,7 @@ Your journal, nicknames and history live in the `tidepool-data` volume (Compose
 prefixes it with the folder's name) and survive updates. Tidepool will even
 journal its own molt.
 
-**Coming from 3.0.0 or earlier:** 3.0.1 swaps the socket proxy for one that
+**Coming from 3.0.1 or earlier:** 3.0.2 swaps the socket proxy for one that
 allowlists exact paths (see [Security](#security)), so take the new
 `docker-compose.yml` too, not just the image. If you cloned the repo:
 `git pull && docker compose pull && docker compose up -d`. Otherwise download
